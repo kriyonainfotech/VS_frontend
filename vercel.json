@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm install --package-lock=false --include=optional",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://visionspace-backend.vercel.app/api/:path*"
+    },
+    { "source": "/student/login", "destination": "/index.html" },
+    { "source": "/staff/login", "destination": "/index.html" },
+    { "source": "/superadmin/login", "destination": "/index.html" }
+  ]
+}
