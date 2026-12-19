@@ -1,0 +1,63 @@
+.branch-directory { display: grid; align-content: start; gap: 0.9rem; }
+.branch-directory-heading {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;
+  padding: .15rem 0 .75rem; border-bottom: 1px solid var(--portal-line);
+}
+.branch-directory-heading h1 { font: 400 clamp(1.85rem, 2.8vw, 2.5rem)/1.05 var(--vs-display); letter-spacing: -.035em; }
+.branch-directory-heading p { color: var(--portal-muted); margin-top: .25rem; font-size: 0.9rem; }
+.branch-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 0.85rem; }
+.branch-card { min-width: 0; border: 1px solid var(--portal-line); border-radius: var(--vs-panel-radius); background: var(--portal-paper); overflow: hidden; }
+.branch-card header {
+  display: flex; align-items: center; gap: .75rem; padding: .85rem 1.05rem;
+  background: var(--vs-charcoal); color: var(--portal-on-dark); border-bottom: 3px solid var(--vs-gold);
+}
+.branch-card h2 { font: 400 1.45rem/1.1 var(--vs-display); margin: 0; }
+.branch-monogram {
+  flex: none; width: 2.1rem; height: 2.5rem; display: grid; place-items: center; color: var(--vs-gold);
+  border: 1px solid currentColor; border-radius: 1.2rem 1.2rem .2rem .2rem; font: 400 1.35rem/1 var(--vs-display);
+}
+.branch-card dl { display: grid; gap: .5rem; padding: .85rem 1.05rem; }
+.branch-card dl div { display: grid; grid-template-columns: 6.25rem 1fr; gap: .45rem; }
+.branch-card dt, .branch-card footer { color: var(--portal-muted); font-size: .84rem; }
+.branch-card dd { margin: 0; white-space: pre-line; font-size: 0.9rem; }
+.branch-card footer { display: flex; flex-wrap: wrap; gap: 1rem; border-top: 1px solid var(--portal-line); padding: .6rem 1.05rem; }
+.branch-card footer b { color: var(--portal-ink); margin-left: .25rem; }
+.branch-dialog .portal-form { max-width: none; }
+.branch-actions { display: flex; justify-content: flex-end; gap: .45rem; padding: 0 1.05rem .8rem; }
+.branch-actions button:last-child { color: var(--portal-danger-ink); }
+.branch-actions button:last-child:hover { background: var(--portal-danger-bg); }
+.branch-contact-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; }
+.branch-dialog textarea { padding: .55rem .65rem; border: 1px solid var(--portal-control-line); border-radius: var(--vs-radius); resize: vertical; }
+.branch-staff-list { display: flex; flex-wrap: wrap; gap: .35rem; list-style: none; padding: 0; margin: 0; }
+.branch-staff-list li {
+  background: var(--vs-soft); border: 1px solid var(--portal-line);
+  padding: .15rem .5rem; border-radius: .5rem; font-size: .82rem;
+}
+.branch-staff-picker {
+  display: grid; gap: .45rem; margin: 0; padding: .65rem .8rem;
+  border: 1px solid var(--portal-line); border-radius: var(--vs-radius); background: var(--vs-paper);
+}
+.branch-staff-picker legend { padding-inline: .3rem; font-weight: 650; font-size: .85rem; }
+.branch-staff-picker .portal-muted { margin: 0; font-size: .84rem; }
+.branch-staff-options { display: grid; gap: .3rem; max-height: 10.5rem; overflow: auto; padding-right: .15rem; }
+.portal-form .branch-staff-options label {
+  display: flex; align-items: center; gap: .55rem; padding: .38rem .55rem;
+  border: 1px solid var(--portal-line); border-radius: .45rem; background: var(--portal-paper);
+  font-weight: 400; cursor: pointer;
+}
+.portal-form .branch-staff-options label:hover { background: var(--portal-paper-muted); }
+.portal-form .branch-staff-options label.is-selected {
+  background: var(--portal-accent-soft); border-color: var(--portal-accent);
+}
+.portal .portal-form .branch-staff-options input[type="checkbox"] {
+  width: 1rem; height: 1rem; min-height: 0; flex: none; padding: 0;
+  appearance: auto; accent-color: var(--portal-accent-ink); cursor: pointer;
+}
+.branch-staff-options label span { display: grid; gap: .05rem; min-width: 0; overflow-wrap: anywhere; }
+.branch-staff-options label strong { font-size: .86rem; font-weight: 600; }
+.branch-staff-options label small { color: var(--portal-muted); font-size: .74rem; }
+.branch-dialog footer { display: flex; justify-content: flex-end; gap: .5rem; padding-top: .75rem; border-top: 1px solid var(--portal-line); }
+@media (max-width: 36rem) {
+  .branch-contact-fields { grid-template-columns: 1fr; }
+  .branch-card dl div { grid-template-columns: 6.25rem 1fr; }
+}

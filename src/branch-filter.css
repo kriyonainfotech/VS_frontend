@@ -1,0 +1,46 @@
+.branch-filter {
+  position: relative;
+  display: block;
+}
+
+.branch-filter select {
+  inline-size: 100%;
+  min-block-size: 2.5rem;
+  padding: 0.4rem 0.65rem 0.4rem 2.4rem;
+  border: 1px solid var(--portal-line);
+  border-radius: 0.65rem;
+  background: var(--portal-canvas);
+  color: var(--portal-ink);
+  font: 650 0.9rem/1.15 var(--portal-body);
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.branch-filter select:hover { border-color: var(--portal-control-line); }
+.branch-filter select:focus-visible { outline: 2px solid var(--portal-accent-focus); outline-offset: 2px; }
+
+.branch-filter-icon {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  inset-block-start: 50%;
+  inset-inline-start: 0.4rem;
+  translate: 0 -50%;
+  inline-size: 1.55rem;
+  block-size: 1.55rem;
+  border-radius: 0.38rem;
+  color: var(--portal-accent-ink);
+  background: var(--portal-accent-soft);
+}
+
+.branch-filter-icon::before {
+  content: '';
+  inline-size: 0.65rem;
+  block-size: 0.82rem;
+  border: 1.5px solid currentColor;
+  border-radius: 0.13rem;
+  background:
+    radial-gradient(circle, currentColor 1px, transparent 1.3px) 50% 0.11rem / 0.34rem 0.31rem repeat-y;
+}

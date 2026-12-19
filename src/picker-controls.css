@@ -1,0 +1,105 @@
+.picker-field { position: relative; min-width: 0; }
+.portal .picker-field .picker-form-value {
+  position: absolute;
+  inset: auto auto 0 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.picker-error { color: var(--vs-error); font-weight: 600; }
+.portal .picker-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(20rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  padding: 0.7rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--vs-line);
+  border-radius: 0.8rem;
+  background: var(--vs-white);
+  color: var(--vs-ink);
+  box-shadow: 0 0.9rem 2.35rem color-mix(in srgb, var(--vs-charcoal) 19%, transparent);
+}
+.portal .seat-dropdown-field .seat-dropdown-trigger {
+  min-height: 2.5rem;
+  color: var(--vs-ink);
+  background: var(--vs-soft);
+  border-color: var(--ui-action-line);
+  border-radius: var(--ui-action-radius);
+}
+.portal .seat-dropdown-field .seat-dropdown-trigger[aria-expanded="true"] {
+  border-color: var(--vs-gold-hover);
+  background: var(--vs-white);
+}
+.portal .membership-calendar-header strong { font: 400 1.35rem/1 var(--vs-display); }
+.portal .portal-form .membership-calendar .calendar-year, .portal .membership-calendar .calendar-year {
+  width: auto;
+  min-height: 1.95rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--vs-line);
+  border-radius: 0.4rem;
+  background: var(--vs-soft);
+  font-size: 0.8rem;
+}
+.portal .membership-calendar-grid button { min-height: 2.1rem; }
+.portal .shift-time-popup .shift-time-period { padding: 0.22rem; border-radius: 0.55rem; background: var(--vs-soft); }
+.portal .shift-time-footer input { max-width: 100%; }
+
+/* Keep the actual select so keyboard operation and HTML forms use native behavior. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  :is(.portal, .library-page) select,
+  :is(.portal, .library-page) select::picker(select) { appearance: base-select; }
+
+  :is(.portal, .library-page) select {
+    align-items: center;
+    gap: 0.5rem;
+    padding-inline-end: 0.85rem;
+    cursor: pointer;
+  }
+  .library-page .library-field select { display: inline-flex; }
+  :is(.portal, .library-page) select::picker-icon {
+    content: '';
+    align-self: center;
+    flex: none;
+    inline-size: 0.45rem;
+    block-size: 0.45rem;
+    border-inline-end: 1.5px solid var(--vs-muted);
+    border-block-end: 1.5px solid var(--vs-muted);
+    rotate: 45deg;
+    translate: 0 -0.12rem;
+  }
+  :is(.portal, .library-page) select:open { border-color: var(--vs-gold-hover); }
+  :is(.portal, .library-page) select:open::picker-icon { rotate: 225deg; translate: 0 0.1rem; }
+  :is(.portal, .library-page) select::picker(select) {
+    margin-block: 0.3rem;
+    max-inline-size: calc(100vw - 1rem);
+    max-block-size: min(20rem, 55dvh);
+    padding: 0.32rem;
+    border: 1px solid var(--vs-line);
+    border-radius: 0.75rem;
+    background: var(--vs-white);
+    color: var(--vs-ink);
+    box-shadow: 0 0.8rem 1.9rem color-mix(in srgb, var(--vs-charcoal) 19%, transparent);
+  }
+  :is(.portal, .library-page) select option {
+    align-items: center;
+    gap: 0.55rem;
+    min-block-size: 2.45rem;
+    padding: 0.42rem 0.6rem;
+    border-radius: 0.45rem;
+    font: 600 0.87rem/1.35 var(--vs-body);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :is(.portal, .library-page) select option:is(:hover, :focus-visible) { background: var(--vs-soft); }
+  :is(.portal, .library-page) select option:focus-visible { outline: 1px solid var(--vs-gold-hover); outline-offset: -1px; }
+  :is(.portal, .library-page) select option:checked { background: var(--vs-gold-soft); color: var(--vs-charcoal); }
+  :is(.portal, .library-page) select option::checkmark { order: 1; margin-inline-start: auto; }
+}
