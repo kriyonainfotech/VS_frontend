@@ -1,6 +1,7 @@
 ﻿import { useEffect, useState } from 'react';
 import { PhoneField } from './phone-field.jsx';
 import { ActionIcon } from './action-icon.jsx';
+import { whatsappLink } from './whatsapp.jsx';
 
 const slots = [['hero', 'Main photo'], ['second', 'Gallery photo 2'], ['third', 'Gallery photo 3']];
 const websiteParts = [
@@ -363,6 +364,37 @@ const receivedAt = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
 });
 
+function initialsOf(name) {
+  const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  return parts.length === 1
+    ? parts[0].slice(0, 2).toUpperCase()
+    : (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatMobile(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 10) return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+  return phone ? `+91 ${phone}` : '—';
+}
+
+function buildWhatsappReply(item) {
+  const prefs = [item.branch && `Branch: ${item.branch}`, item.shift && `Shift: ${item.shift}`].filter(Boolean);
+  return [
+    `Hi ${item.name || 'there'},`,
+    'Thank you for your enquiry with Vision Space Reading Hall.',
+    ...(prefs.length ? [prefs.join(' · ')] : []),
+    'How can we help you book your study seat?',
+  ].join('\n');
+}
+
+function WhatsappGlyph() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none"
+    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.45L3 20.5l1.6-4.7A8.5 8.5 0 1 1 20.5 11.5zm-4.4 2.4c-.2-.1-1.3-.65-1.5-.7-.2-.1-.35-.1-.5.1-.15.2-.6.7-.7.85-.15.15-.25.15-.45.05a6.9 6.9 0 0 1-2.05-1.25 7.6 7.6 0 0 1-1.4-1.75c-.15-.25 0-.35.1-.5.1-.1.25-.25.35-.4.1-.1.15-.2.2-.35.05-.15 0-.25-.05-.35-.05-.1-.5-1.2-.7-1.65-.2-.4-.35-.35-.5-.35h-.4c-.15 0-.4.05-.6.25-.2.25-.8.8-.8 1.9s.8 2.2.95 2.35c.1.15 1.6 2.45 3.9 3.4.55.25.95.35 1.3.45.55.2 1.05.15 1.45.1.45-.05 1.3-.55 1.5-1.05.2-.5.2-.95.1-1.05-.05-.1-.2-.15-.4-.25z" />
+  </svg>;
+}
+
 export function EnquiryInbox({ request, branch }) {
   const [data, setData] = useState({ rows: [], next: null });
   const [loading, setLoading] = useState(true);
@@ -411,13 +443,13 @@ export function EnquiryInbox({ request, branch }) {
   const newCount = data.rows.filter((item) => item.status === 'new').length;
 
   return <section className="owner-enquiries" aria-labelledby="owner-enquiry-title">
-    <header className="workspace-heading">
+    <header className="workspace-heading enq-header">
       <div>
         <h1 id="owner-enquiry-title">Website enquiries</h1>
         <p>{branch ? `Filtered for ${branch}` : 'Enquiries submitted on the public reading hall page'} · {newCount} new</p>
       </div>
       <div className="finance-actions">
-        <div className="finance-views" role="group" aria-label="Filter enquiries">
+        <div className="enq-filter-pills" role="group" aria-label="Filter enquiries">
           {[['all', 'All'], ['new', 'New'], ['contacted', 'Contacted']].map(([id, label]) => (
             <button key={id} type="button" aria-pressed={statusFilter === id} onClick={() => setStatusFilter(id)}>{label}</button>
           ))}
@@ -425,35 +457,85 @@ export function EnquiryInbox({ request, branch }) {
         <button className="portal-secondary" disabled={loading || !!busy} onClick={() => load()}>Refresh</button>
       </div>
     </header>
+
     {failure && <p className="portal-alert" role="alert">{failure}</p>}
     {loading && <p className="portal-card portal-muted" role="status">Loading enquiries…</p>}
     {!loading && !failure && !visibleRows.length && (
       <p className="portal-card portal-muted">{data.rows.length ? 'No enquiries match this filter.' : 'No enquiries yet.'}</p>
     )}
-    {!!visibleRows.length && <ul className="owner-enquiry-list">
-      {visibleRows.map((item) => <li key={item._id}>
-        <div className="portal-section-heading">
-          <div><h3>{item.name}</h3><small className="portal-muted">{receivedAt.format(new Date(item.createdAt))}</small></div>
-          <span className={`portal-student-status portal-student-status--${item.status === 'new' ? 'pending' : 'approved'}`}>
-            {item.status === 'new' ? 'New' : 'Contacted'}
-          </span>
+
+    {!!visibleRows.length && (
+      <div className="enq-table-card">
+        <div className="portal-table-scroll">
+          <table className="enq-table">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Message</th>
+                <th scope="col">Contact</th>
+                <th scope="col">Branch &amp; Shift</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="enq-col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleRows.map((item) => {
+                const isNew = item.status === 'new';
+                return <tr key={item._id} className={isNew ? 'is-new' : ''}>
+                  <td data-label="Name">
+                    <div className="enq-person">
+                      <span className={`enq-avatar ${isNew ? 'enq-avatar--new' : 'enq-avatar--contacted'}`} aria-hidden="true">
+                        {initialsOf(item.name)}
+                      </span>
+                      <div>
+                        <strong>{item.name}</strong>
+                        <small>{receivedAt.format(new Date(item.createdAt))}</small>
+                      </div>
+                    </div>
+                  </td>
+                  <td data-label="Message" className="enq-cell-message">
+                    {item.message || <span className="portal-muted">—</span>}
+                  </td>
+                  <td data-label="Contact">
+                    <div className="enq-contact">
+                      {item.phone && <a href={'tel:+91' + item.phone}>{formatMobile(item.phone)}</a>}
+                      {item.email && <a className="enq-contact-email" href={'mailto:' + item.email}>{item.email}</a>}
+                    </div>
+                  </td>
+                  <td data-label="Branch & Shift">
+                    <div className="enq-branch">
+                      <span className="enq-chip">{item.branch || 'Any branch'}</span>
+                      <small>{item.shift || 'Any shift'}</small>
+                    </div>
+                  </td>
+                  <td data-label="Status">
+                    <span className={`portal-student-status portal-student-status--${isNew ? 'pending' : 'approved'}`}>
+                      {isNew ? 'New' : 'Contacted'}
+                    </span>
+                  </td>
+                  <td data-label="Actions" className="enq-col-actions">
+                    <div className="enq-row-actions">
+                      <button type="button" className={isNew ? 'portal-primary' : 'portal-secondary'}
+                        disabled={!!busy || loading} onClick={() => toggle(item)}>
+                        {busy === item._id ? 'Saving…' : isNew ? 'Mark contacted' : 'Mark new'}
+                      </button>
+                      {item.phone && (
+                        <a className="enq-whatsapp-btn" target="_blank" rel="noopener noreferrer"
+                          href={whatsappLink(buildWhatsappReply(item), item.phone)}>
+                          <WhatsappGlyph />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
+                    </div>
+                  </td>
+                </tr>;
+              })}
+            </tbody>
+          </table>
         </div>
-        <p>{item.message}</p>
-        <dl className="owner-enquiry-details">
-          <div><dt>Mobile</dt><dd><a href={'tel:+91' + item.phone}>+91 {item.phone}</a></dd></div>
-          {item.email && <div><dt>Email</dt><dd><a href={'mailto:' + item.email}>{item.email}</a></dd></div>}
-          <div><dt>Branch</dt><dd>{item.branch || 'Any branch'}</dd></div>
-          <div><dt>Shift</dt><dd>{item.shift || 'Any shift'}</dd></div>
-        </dl>
-        <div className="portal-linked-actions">
-          <button className="portal-secondary" disabled={!!busy || loading} onClick={() => toggle(item)}>
-            {item.status === 'new' ? 'Mark contacted' : 'Mark new'}
-          </button>
-          {item.phone && <a className="portal-secondary" target="_blank" rel="noopener noreferrer"
-            href={'https://wa.me/91' + item.phone}>WhatsApp ↗</a>}
-        </div>
-      </li>)}
-    </ul>}
-    {data.next && <button className="portal-secondary" disabled={loading || !!busy} onClick={() => load(data.next)}>Load older enquiries</button>}
+      </div>
+    )}
+
+    {data.next && <button className="portal-secondary enq-load-more" disabled={loading || !!busy} onClick={() => load(data.next)}>Load older enquiries</button>}
   </section>;
 }

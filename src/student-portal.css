@@ -67,7 +67,7 @@
 .portal .portal-form .staff-permissions input {
   width: 1rem; height: 1rem; min-height: 0; flex: none; accent-color: var(--portal-accent-ink); cursor: pointer;
 }
-.portal-form :is(input, select) {
+.portal-form :is(input, select), .public-registration-grid textarea {
   width: 100%;
   padding: 0.46rem 0.65rem;
   border: 1px solid var(--portal-control-line);
@@ -471,7 +471,269 @@
 .whatsapp-settings-form > button { justify-self: start; }
 .manual-whatsapp-reminder > summary, .owner-whatsapp-receipts > summary { cursor: pointer; }
 .manual-whatsapp-reminder .whatsapp-actions, .owner-whatsapp-receipts { margin-top: 0.65rem; }
+.student-action-dialog.receipt-preview-dialog { width: min(100% - 1.5rem, 53rem); }
+.receipt-preview-pdf {
+  display: block;
+  width: 100%;
+  height: min(64dvh, 43rem);
+  min-height: 12rem;
+  margin-block: 0.75rem;
+  border: 1px solid var(--portal-line);
+  border-radius: var(--vs-radius);
+  background: var(--portal-paper-muted);
+}
+.receipt-preview-dialog .whatsapp-actions { align-items: center; }
+.receipt-preview-dialog > .portal-muted { margin-top: 0.5rem; }
 .portal-qr-card { width: min(100%, 47rem); }
+.public-student-registration {
+  --registration-canvas: #f4efe6;
+  --registration-dark: #28231c;
+  --registration-gold: #ecc888;
+  --registration-ink: #2a231a;
+  --registration-muted: #665c4d;
+  --registration-line: #d5ccbd;
+  --registration-control: #948573;
+  --registration-surface: #fffcf7;
+  padding: clamp(1.25rem, 2.5vw, 2.25rem) clamp(1rem, 3vw, 2rem);
+  background: var(--registration-canvas);
+  color: var(--registration-ink);
+}
+.public-registration-layout {
+  display: grid;
+  grid-template-columns: minmax(14rem, 0.44fr) minmax(0, 1fr);
+  max-width: 71rem;
+  margin-inline: auto;
+  border: 1px solid var(--registration-line);
+  border-radius: 1.25rem;
+  background: var(--registration-surface);
+  box-shadow: var(--vs-shadow);
+  overflow: hidden;
+}
+.public-registration-brand {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: clamp(1.5rem, 4vw, 3rem);
+  padding: clamp(1.15rem, 2.5vw, 1.8rem);
+  background: var(--registration-dark);
+  color: var(--registration-gold);
+}
+.public-registration-mark {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+.public-registration-mark img { width: 2.65rem; height: 2.65rem; object-fit: contain; }
+.public-registration-mark strong {
+  display: block;
+  color: var(--registration-surface);
+  font: 400 1.85rem/1 var(--vs-display);
+}
+.public-registration-mark span {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+}
+.public-registration-hall {
+  position: relative;
+  isolation: isolate;
+  min-height: 29rem;
+  padding: 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--registration-gold) 45%, transparent);
+  border-radius: 50% 50% 0.75rem 0.75rem / 6.5rem 6.5rem 0.75rem 0.75rem;
+}
+.public-registration-hall img {
+  position: absolute;
+  inset: 0.35rem;
+  width: calc(100% - 0.7rem);
+  height: calc(100% - 0.7rem);
+  border-radius: inherit;
+  object-fit: cover;
+  object-position: 51% center;
+}
+.public-registration-content {
+  min-width: 0;
+  padding: clamp(1.5rem, 2.8vw, 2.25rem) clamp(1.5rem, 3.8vw, 3rem);
+}
+.public-registration-content h1 {
+  font: 400 clamp(2.6rem, 5vw, 4.2rem)/0.98 var(--vs-display);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.public-registration-heading {
+  margin-bottom: 1.4rem;
+}
+.public-registration-heading p,
+.public-registration-confirmation p {
+  margin-top: 0.6rem;
+  color: var(--registration-muted);
+}
+.public-registration-confirmation {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  height: 100%;
+}
+.public-registration-confirmation > span {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  margin-bottom: 1rem;
+  border-radius: 50%;
+  background: var(--registration-gold);
+  font-weight: 700;
+}
+.public-registration-content .portal-form {
+  max-width: none;
+  gap: 1.25rem;
+  margin: 0;
+}
+.public-registration-fields {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.public-registration-fields legend {
+  width: 100%;
+  margin-bottom: 0.75rem;
+  padding: 0 0 0.4rem;
+  border-bottom: 1px solid var(--registration-line);
+  font: 400 1.65rem/1.1 var(--vs-display);
+}
+.public-registration-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.85rem 1rem;
+}
+.public-registration-grid > * { grid-column: span 2; }
+.public-registration-grid > .public-registration-name { grid-column: span 3; }
+.public-registration-grid > .public-registration-age { grid-column: span 1; }
+.public-registration-grid > .public-registration-wide { grid-column: 1 / -1; }
+.public-registration-grid :is(input, select, textarea) {
+  min-height: 2.65rem;
+  border-color: var(--registration-control);
+  background: var(--portal-paper);
+}
+.public-registration-grid textarea { resize: vertical; }
+.public-registration-grid small, .registration-upload small {
+  color: var(--registration-muted);
+}
+.public-registration-mobile small { display: none; }
+.public-registration-mobile:has(input:user-invalid) small {
+  display: block;
+  color: var(--portal-danger-ink);
+}
+.public-registration-mobile input:user-invalid { border-color: var(--portal-danger-ink); }
+.public-registration-documents > p {
+  margin-bottom: 0.55rem;
+  color: var(--registration-muted);
+  font-size: 0.8rem;
+}
+.registration-upload-list {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 0.7rem;
+}
+.registration-upload {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  border: 1px dashed var(--registration-line);
+  border-radius: var(--vs-radius);
+  background: var(--registration-canvas);
+}
+.registration-upload:is(:hover, :focus-within, [data-selected="true"]) {
+  border-color: var(--registration-muted);
+}
+.registration-upload:has(input:focus-visible) {
+  outline: 2px solid var(--registration-dark);
+  outline-offset: 2px;
+}
+.portal-form .registration-upload-label {
+  position: relative;
+  gap: 0.12rem;
+  padding: 0.7rem 0.75rem;
+  cursor: pointer;
+}
+.registration-upload-label input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.registration-upload-action {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+  font-weight: 700;
+  font-size: 0.8rem;
+}
+.registration-upload-action svg,
+.public-registration-content .public-registration-submit svg { width: 1rem; height: 1rem; }
+.registration-upload-action svg { rotate: 180deg; }
+.registration-upload-file {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0.7rem 0.45rem;
+  border-top: 1px solid var(--registration-line);
+  font-size: 0.75rem;
+}
+.registration-upload-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.registration-upload-file button { padding-block: 0.45rem; text-decoration: underline; cursor: pointer; }
+.public-registration-submit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  justify-self: start;
+  gap: 1rem;
+  min-height: 2.75rem;
+  padding: 0.6rem 1rem;
+  border-radius: var(--vs-radius);
+  background: var(--registration-dark);
+  color: var(--registration-surface);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.public-registration-submit:hover:enabled {
+  background: color-mix(in srgb, var(--registration-dark) 86%, var(--registration-gold));
+}
+.public-registration-submit:disabled { opacity: 0.7; cursor: wait; }
+@media (max-width: 50rem) {
+  .public-registration-layout { grid-template-columns: minmax(0, 1fr); max-width: 41rem; }
+  .public-registration-brand { display: block; padding: 0.85rem 1.5rem; }
+  .public-registration-hall { display: none; }
+  .public-registration-mark img { width: 2.1rem; height: 2.1rem; }
+  .public-registration-mark strong { font-size: 1.5rem; }
+  .public-registration-mark span { margin-top: 0.1rem; }
+  .public-registration-confirmation { padding-block: 1.5rem; }
+}
+@media (max-width: 32rem) {
+  .public-student-registration { padding: 0; }
+  .public-registration-layout { border: 0; border-radius: 0; min-height: 100svh; grid-template-rows: auto 1fr; }
+  .public-registration-content { padding: 1.5rem 1.1rem; }
+  .public-registration-brand { padding-inline: 1.1rem; }
+  .public-registration-grid > * { grid-column: 1 / -1; }
+  .registration-upload-list { grid-auto-flow: row; }
+  .portal-form .registration-upload-label {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: 0.75rem;
+  }
+  .registration-upload-label small { grid-row: 2; }
+  .registration-upload-action { grid-area: 1 / 2 / span 2; align-self: center; margin: 0; }
+  .public-registration-content .public-registration-submit { width: 100%; }
+}
 .portal-qr {
   display: flex;
   flex-wrap: wrap;
@@ -1221,7 +1483,22 @@
   background: var(--portal-paper-muted);
 }
 .student-shift-timing p, .student-seat-periods h4 { margin: 0; font-size: 0.9rem; font-weight: 650; }
-.student-shift-timing .student-assignment-fields { margin-top: 0.55rem; align-items: end; }
+.student-shift-timing .student-assignment-fields {
+  margin-top: 0.55rem;
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.student-assignment-seat-row {
+  margin-top: 0.65rem;
+}
+@media (max-width: 32rem) {
+  .student-shift-timing .student-assignment-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .student-shift-timing button[form] {
+    grid-column: 1 / -1;
+  }
+}
 .student-shift-timing button[form] { min-height: 2.75rem; }
 .shift-time-field { position: relative; }
 .shift-time-field[data-open="true"] { z-index: 2; }
@@ -1638,6 +1915,63 @@
 }
 
 .owner-home { min-width: 0; }
+.owner-expiry-section { margin-block: 0.75rem; }
+.owner-expiry-section h2 { margin-bottom: 0.65rem; font-size: 1.35rem; }
+.owner-expiry-tags { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
+.owner-expiry-tag {
+  --expiry-accent: var(--vs-gold);
+  --expiry-surface: var(--vs-gold-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--portal-line);
+  border-inline-start: 3px solid var(--expiry-accent);
+  border-radius: var(--vs-radius);
+  background: var(--portal-paper);
+  text-align: start;
+  cursor: pointer;
+}
+.owner-expiry-tag[data-expiry="next"] {
+  --expiry-accent: var(--vs-control-line);
+  --expiry-surface: var(--vs-soft);
+}
+.owner-expiry-tag[data-expiry="buffer"] { --expiry-accent: var(--vs-amber-soft); }
+.owner-expiry-tag[data-expiry="expired"] {
+  --expiry-accent: var(--vs-error);
+  --expiry-surface: var(--vs-error-soft);
+}
+.owner-expiry-tag:hover { background: var(--expiry-surface); }
+.owner-expiry-tag span { min-width: 0; }
+.owner-expiry-tag strong { display: block; font-size: 0.85rem; }
+.owner-expiry-tag small, .owner-expiry-list small { display: block; color: var(--portal-muted); font-size: 0.76rem; }
+.owner-expiry-tag b {
+  flex: none;
+  min-width: 2.25rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.5rem;
+  background: var(--expiry-surface);
+  font: 400 1.4rem/1.1 var(--vs-display);
+  text-align: center;
+}
+.student-action-dialog.owner-expiry-dialog { width: min(100% - 2rem, 35rem); }
+.owner-expiry-list { display: grid; gap: 0.45rem; margin-top: 0.65rem; }
+.owner-expiry-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem;
+  border: 1px solid var(--portal-line);
+  border-radius: var(--vs-radius);
+}
+.owner-expiry-list .owner-expiry-request { font-weight: 700; color: var(--portal-ink); }
+.student-renewal-request-note { margin-top: 0.65rem; }
+@media (max-width: 48rem) {
+  .owner-expiry-tags { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .owner-home-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);

@@ -2,6 +2,7 @@ import { ReceiptShare } from './whatsapp.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { DialogClose } from './dialog-close.jsx';
 import { MembershipDatePicker } from './membership-date-picker';
+import { PaymentAccountField } from './payment-account-field.jsx';
 
 const statusLabels = {
   pending: 'Awaiting payment',
@@ -48,7 +49,7 @@ export function StudentPaymentRequests({ requests, amountLabel, formatDate, QrLi
   </section>;
 }
 
-function ReceivedPaymentFields({ today, initialDate = today, amount, fixedAmount = false, recorded = false, method = 'Cash' }) {
+function ReceivedPaymentFields({ today, initialDate = today, amount, fixedAmount = false, recorded = false, method = 'Cash', accounts }) {
   const [date, setDate] = useState(initialDate);
   return <>
     <label>Received amount (₹)<input name="amount" type="number" inputMode="decimal" defaultValue={amount}
@@ -56,8 +57,7 @@ function ReceivedPaymentFields({ today, initialDate = today, amount, fixedAmount
     {recorded && !initialDate ? <label>Received date<input value="Unavailable" readOnly /></label> :
       <MembershipDatePicker label="Received date" name="date" value={date} today={today}
         max={today} onChange={setDate} allowClear={false} />}
-    <label>Method{recorded ? <input value={method} readOnly /> :
-      <select name="method" required><option>Cash</option><option>UPI</option><option>Other</option></select>}</label>
+    {recorded ? <label>Payment account<input value={method} readOnly /></label> : <PaymentAccountField accounts={accounts} />}
   </>;
 }
 
@@ -107,7 +107,8 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
   const shareText = preview && `Your Vision Space library fee payment request is for ${amountLabel(preview.amountPaise)}.${
     shareableUrl ? ` Open Payments to view your QR: ${studentUrl}` : ' Please use the payment QR shared with this message.'}`;
   const balancePaise = membershipPayment?.balancePaise;
-  const canGenerateQr = !pendingQr && requestsInReview.length === 0 && balancePaise !== 0;
+  const seatAssigned = Boolean(assignment && !['reserved', 'vacated'].includes(assignment.state));
+  const canGenerateQr = seatAssigned && !pendingQr && requestsInReview.length === 0 && balancePaise !== 0;
   const receipts = membershipReceipts(assignment, data?.receipts ?? []);
   const recordedReceipt = receipts.at(-1);
   const shareableReceipts = (data?.receipts ?? []).filter(({ date, amountPaise }) => date && amountPaise > 0);
@@ -191,11 +192,23 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
     setPanel('');
   }
 
-  const confirmingExistingPayment = membershipPayment?.verificationPending && membershipPayment.covered;
+  const confirmingExistingPayment = membershipPayment?.covered || balancePaise === 0;
+  const vacatedWithPayment = assignment?.state === 'vacated' && confirmingExistingPayment;
+  const alreadyReceivedError = 'This membership fee has already been received.';
 
   function openStatusConfirmation(next) {
     setStatusMenuOpen(false);
     statusButton.current.focus();
+    if (vacatedWithPayment || (next === 'paid' && membershipPaid)) {
+      setMessage('');
+      setFailure(alreadyReceivedError);
+      return;
+    }
+    if (!seatAssigned) {
+      setMessage('');
+      setFailure('Assign a seat before recording a payment.');
+      return;
+    }
     if (membershipPaid === (next === 'paid')) return;
     setFailure('');
     setMessage('');
@@ -240,20 +253,25 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
                 </button>}
               </div></td>
             </tr>
-            {(requestsInReview.length > 0 || loading ||
+            {(requestsInReview.length > 0 || loading || (!seatAssigned && !vacatedWithPayment) ||
               message || (failure && !statusConfirmationOpen && !qrOpen)) &&
               <tr className="owner-payment-actions-row"><td colSpan={5}><div className="owner-payment-controls">
                 {failure && !statusConfirmationOpen && !qrOpen && <p className="portal-alert" role="alert">{failure}</p>}
+                {!seatAssigned && !vacatedWithPayment && !failure && <p className="portal-muted">Assign a seat before recording a payment or generating a payment QR.</p>}
                 {message && <p className="portal-message" role="status">{message}</p>}
                 {loading && <p className="portal-muted" role="status">Checking payments…</p>}
                 {review && <form key={review._id} className="portal-form owner-payment-editor" onSubmit={(event) => {
                   event.preventDefault();
                   const values = new FormData(event.currentTarget);
                   save(endpoint + '/' + review._id + '/status',
-                    { status: event.nativeEvent.submitter?.value ?? 'paid', date: values.get('date') }, 'Payment status updated.');
+                    { status: event.nativeEvent.submitter?.value ?? 'paid', date: values.get('date'), accountId: values.get('accountId') },
+                    'Payment status updated.');
                 }}>
                   <p className="portal-muted">Match {amountLabel(review.amountPaise)} and reference {review.upiReference} to the bank credit.</p>
                   <MembershipDatePicker label="Received date" name="date" max={today} defaultValue={today} today={today} required />
+                  <PaymentAccountField accounts={data?.accounts} defaultAccount={review.accountId ?? 'default:UPI'}
+                    savedAccount={review.accountName ?? (review.accountId === 'default:Bank transfer' ? 'Bank transfer' : 'UPI')}
+                    upiOnly />
                   <div className="payment-request-actions">
                     <button className="portal-primary" value="paid" disabled={disabled}>Confirm received</button>
                     <button className="portal-secondary" value="declined" formNoValidate disabled={disabled}>Decline</button>
@@ -278,14 +296,35 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
           </table>
         </div>
       {shareReceipt && <details className="owner-whatsapp-receipts">
-        <summary>Share a receipt</summary>
-        <div className="portal-form">
-          <label>Payment<select value={shareReceipt._id} onChange={(event) => setSelectedReceiptId(event.target.value)}>
-            {shareableReceipts.map((receipt) => <option key={receipt._id} value={receipt._id}>
-              {formatDate(receipt.date)} · {amountLabel(receipt.amountPaise)} · {receipt.method}
-            </option>)}
-          </select></label>
-          <ReceiptShare receipt={shareReceipt} studentName={studentName} phone={whatsappNumber} />
+        <summary className="owner-receipt-summary">
+          <span className="owner-receipt-summary-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6 2h9l5 5v15l-3-2-2 2-3-2-3 2-2-2-3 2V4a2 2 0 0 1 2-2z" />
+              <path d="M9 10h6M9 14h6" />
+            </svg>
+          </span>
+          <span className="owner-receipt-summary-text">
+            <strong>Share a receipt</strong>
+            <small>{shareableReceipts.length} {shareableReceipts.length === 1 ? 'receipt' : 'receipts'} · Send PDF on WhatsApp{whatsappNumber ? ` (+91 ${mobile})` : ''}</small>
+          </span>
+          <span className="owner-receipt-chevron" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </span>
+        </summary>
+        <div className="owner-receipt-share-body">
+          <label className="receipt-share-field receipt-share-payment">
+            <span>Payment</span>
+            <select value={shareReceipt._id} onChange={(event) => setSelectedReceiptId(event.target.value)}>
+              {shareableReceipts.map((receipt) => <option key={receipt._id} value={receipt._id}>
+                {formatDate(receipt.date)} · {amountLabel(receipt.amountPaise)} · {receipt.accountName ?? receipt.method}
+              </option>)}
+            </select>
+          </label>
+          <ReceiptShare receipt={shareReceipt} studentName={studentName} studentPhone={data?.phone ?? studentPhone}
+            phone={whatsappNumber} assignment={assignment} balancePaise={balancePaise}
+            buttonLabel="Share on WhatsApp" inline />
         </div>
       </details>}
       <dialog ref={qrDialog} className="portal-card student-action-dialog owner-payment-qr-panel" aria-labelledby="owner-payment-qr-title"
@@ -306,7 +345,7 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
                 {!shareableUrl && <p className="portal-muted">Download the QR and attach it in WhatsApp.</p>}
               </div>
             </div>}
-            <form key={preview?._id ?? 'new'} className="portal-form owner-payment-qr-edit" onSubmit={async (event) => {
+            {seatAssigned ? <form key={preview?._id ?? 'new'} className="portal-form owner-payment-qr-edit" onSubmit={async (event) => {
               event.preventDefault();
               const values = Object.fromEntries(new FormData(event.currentTarget));
               if (preview) values.replaceId = preview._id;
@@ -315,6 +354,7 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
             }}>
               <label>UPI ID<input name="upiId" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false}
                 defaultValue={preview ? payee : data?.defaultUpiId} placeholder="name@bank" maxLength={254} required /></label>
+              <PaymentAccountField accounts={data?.accounts} defaultAccount={preview?.accountId ?? 'default:UPI'} upiOnly />
               <label>Amount (₹)<input name="amount" type="number" inputMode="decimal"
                 defaultValue={preview ? (preview.amountPaise / 100).toFixed(2) : defaultAmount}
                 min="0.01" max={defaultAmount ?? '9999999.99'} step="0.01" required />
@@ -327,7 +367,15 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
                   Cancel request
                 </button>}
               </div>
-            </form>
+            </form> : <div className="portal-form owner-payment-qr-edit">
+              <p className="portal-muted">Assign a seat before generating or updating a payment QR.</p>
+              {preview && <div className="owner-payment-qr-form-actions">
+                <button type="button" className="portal-secondary" disabled={disabled} onClick={() =>
+                  save(endpoint + '/' + preview._id + '/status', { status: 'cancelled' }, 'Payment request cancelled.')}>
+                  Cancel request
+                </button>
+              </div>}
+            </div>}
           </div>
         </>}
       </dialog>
@@ -338,7 +386,8 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
         }}>
       {statusConfirmationOpen && <div aria-labelledby="owner-mark-paid-title">
         <header className="student-action-heading dialog-heading">
-          <h3 id="owner-mark-paid-title">{panel === 'pending' ? 'Return payment to pending' : 'Mark membership paid'}</h3>
+          <h3 id="owner-mark-paid-title">{panel === 'pending' ? 'Return payment to pending' :
+            confirmingExistingPayment ? 'Verify received payment' : 'Mark membership paid'}</h3>
           <DialogClose onClick={closeStatusConfirmation} disabled={busy} />
         </header>
         {failure && <p className="portal-alert" role="alert">{failure}</p>}
@@ -360,12 +409,12 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
         }}>
           {panel === 'pending' ? <p className="portal-muted">Digital ID will be locked until payment is confirmed again. The receipt stays on record.</p> :
             confirmingExistingPayment ? <>
-              <p className="portal-muted">{receipts.length > 1 ? 'Latest receipt. ' : ''}Recorded total {amountLabel(membershipPayment.receivedPaise)}.</p>
+              <p className="portal-muted">{receipts.length > 1 ? 'Latest receipt. ' : ''}Recorded total {amountLabel(membershipPayment.receivedPaise)}. Confirm the existing receipt to mark this membership paid.</p>
               <ReceivedPaymentFields today={today} initialDate={recordedReceipt?.date ?? ''}
                 amount={((recordedReceipt?.amountPaise ?? membershipPayment.receivedPaise) / 100).toFixed(2)}
-                method={recordedReceipt?.method ?? 'Unavailable'} fixedAmount recorded />
+                method={recordedReceipt?.accountName ?? recordedReceipt?.method ?? 'Unavailable'} fixedAmount recorded />
             </> :
-              <ReceivedPaymentFields today={today} amount={defaultAmount} fixedAmount={balancePaise > 0} />}
+              <ReceivedPaymentFields today={today} amount={defaultAmount} fixedAmount={balancePaise > 0} accounts={data?.accounts} />}
           <div className="payment-request-actions">
             <button className="portal-primary" disabled={disabled}>{busy ? 'Saving…' : panel === 'pending' ? 'Confirm pending' : 'Confirm paid'}</button>
           </div>

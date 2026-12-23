@@ -9,10 +9,12 @@ import { BranchFilter } from './branch-filter.jsx';
 import { PhoneField } from './phone-field.jsx';
 import { EnquiryInbox, PublicLibrarySettings } from './owner-public-library.jsx';
 import { FinanceWorkspace } from './finance.jsx';
+import { RevenueWorkspace } from './revenue.jsx';
 import { ManualReminder, ReceiptShare, WhatsAppSettings } from './whatsapp.jsx';
 import { parseStudentImport } from './student-import.js';
 import { useEffect, useId, useState, useRef } from 'react';
 import logo from './vision-space-logo.png';
+import registrationHall from './reading-hall-editorial.webp';
 import { DialogClose } from './dialog-close.jsx';
 import { ActionIcon } from './action-icon.jsx';
 import { SeatBooking, SeatDropdown } from './seat-booking.jsx';
@@ -187,6 +189,7 @@ const navigationIcons = {
   branches: 'M3 21h18 M5 21V5h10v16 M15 10h4v11 M8 8h4 M8 12h4 M8 16h4',
   enquiries: 'M3 5h18v13H7l-4 3V5 M7 9h10 M7 13h8',
   finance: 'M4 19h16 M6 16v-4 M12 16V7 M18 16V4',
+  revenue: 'M3 17l6-6 4 4 8-8 M15 7h6v6',
   payments: 'M3 6h18v12H3z M3 10h18 M7 14h4',
   account: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M6 19a6 6 0 0 1 12 0',
 };
@@ -222,7 +225,7 @@ function PortalShell({ title, navigation, defaultSection, accountName, accountEm
 
   const renderNavigation = (onSelect) => (
     <nav className="portal-navigation" aria-label={title}>
-      {navigation.filter(([id]) => id !== 'account' && id !== 'registration-qr').map(([id, label]) => (
+      {navigation.filter(([id]) => id !== 'account').map(([id, label]) => (
         <a key={id} href={'#' + id} onClick={onSelect} aria-label={label}
           aria-current={activeSection === id ? 'location' : undefined}>
           <span className="portal-nav-icon" aria-hidden="true">
@@ -356,6 +359,191 @@ async function photoData(file, maxDimension = 768) {
   }
 }
 
+function RegistrationPhoto({ settings }) {
+  return settings?.photo !== 'hidden' && <label>Student photo
+    <small>JPG, JPEG or PNG{settings?.photo === 'optional' ? ' · Optional' : ''}</small>
+    <input name="photo" type="file" accept={photoFileTypes} required={settings?.photo !== 'optional'} />
+  </label>;
+}
+
+function RegistrationQuestion({ settings }) {
+  return settings?.extraLabel && <label>{settings.extraLabel}
+    <input name="registrationAnswer" maxLength={150} required={settings.extraRequired} />
+  </label>;
+}
+
+function RegistrationDocuments() {
+  return idDocuments.map(([kind, label, , field]) => <label key={kind}>{label} photo (optional)
+    <small>JPG, JPEG or PNG</small>
+    <input name={field} type="file" accept={photoFileTypes} />
+  </label>);
+}
+
+async function publicRegistrationRequest(body) {
+  const response = await fetch('/api/public/student-registration', body === undefined ? undefined : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Registration is temporarily unavailable. Please try again.');
+  return result;
+}
+
+function PublicRegistrationUpload({ name, label, required = false }) {
+  const id = useId();
+  const input = useRef(null);
+  const [filename, setFilename] = useState('');
+
+  function clearFile() {
+    input.current.value = '';
+    setFilename('');
+    input.current.focus();
+  }
+
+  return <div className="registration-upload" data-selected={Boolean(filename)}>
+    <label className="registration-upload-label">
+      <span id={id}>{label}</span>
+      <small>{required ? 'Required' : 'Optional'}</small>
+      <span className="registration-upload-action" aria-hidden="true">
+        <ActionIcon name="import" />{filename ? 'Change file' : 'Choose file'}
+      </span>
+      <input ref={input} name={name} type="file" accept={photoFileTypes} required={required}
+        aria-labelledby={id} aria-describedby="registration-upload-formats"
+        onChange={(event) => setFilename(event.target.files[0]?.name || '')} />
+    </label>
+    {filename && <div className="registration-upload-file">
+      <span title={filename}>{filename}</span>
+      <button type="button" aria-label={`Remove ${label.toLowerCase()}`} onClick={clearFile}>Remove</button>
+    </div>}
+  </div>;
+}
+
+export function PublicStudentRegistration() {
+  const [settings, setSettings] = useState(null);
+  const [failure, setFailure] = useState('');
+  const [working, setWorking] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const confirmation = useRef(null);
+  const invitedBranch = new URLSearchParams(location.search).get('branch');
+
+  function loadSettings() {
+    setFailure('');
+    publicRegistrationRequest().then(setSettings).catch((problem) => setFailure(problem.message));
+  }
+
+  useEffect(loadSettings, []);
+  useEffect(() => { if (submitted) confirmation.current.focus(); }, [submitted]);
+
+  async function register(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setFailure('');
+    setWorking(true);
+    try {
+      const photoFields = ['photo', ...idDocuments.map(([, , , field]) => field)];
+      const photos = {};
+      for (const field of photoFields) {
+        const file = form.get(field);
+        if (file?.size) photos[field] = await photoData(file, field === 'photo' ? 768 : 1024);
+      }
+      await publicRegistrationRequest({
+        name: form.get('name'),
+        email: form.get('email'),
+        phone: form.get('phone'),
+        age: Number(form.get('age')),
+        address: form.get('address'),
+        emergencyContact: form.get('emergencyContact'),
+        branch: form.get('branch'),
+        registrationAnswer: form.get('registrationAnswer'),
+        ...photos,
+      });
+      setSubmitted(true);
+    } catch (problem) {
+      setFailure(problem.message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return <main className="portal public-student-registration">
+    <div className="public-registration-layout">
+      <div className="public-registration-brand">
+        <div className="public-registration-mark">
+          <img src={logo} alt="" />
+          <div><strong>Vision Space</strong><span>Reading Hall</span></div>
+        </div>
+        <div className="public-registration-hall" aria-hidden="true">
+          <img src={registrationHall} alt="" />
+        </div>
+      </div>
+      <section className="public-registration-content" aria-labelledby="public-registration-title">
+        {submitted ?
+          <div className="public-registration-confirmation">
+            <span aria-hidden="true">✓</span>
+            <h1 id="public-registration-title" tabIndex={-1} ref={confirmation}>Registration submitted</h1>
+            <p>The library will review your registration and contact you about your seat.</p>
+          </div>
+          : <>
+            <header className="public-registration-heading">
+              <h1 id="public-registration-title">Student registration</h1>
+              <p>Apply for a seat at Vision Space.</p>
+            </header>
+            {!settings && (failure ? <>
+              <p className="portal-alert" role="alert">{failure}</p>
+              <button type="button" className="portal-secondary" onClick={loadSettings}>Try again</button>
+            </> : <p className="portal-muted" role="status">Loading registration…</p>)}
+            {settings && <form className="portal-form" onSubmit={register}>
+              <fieldset className="public-registration-fields">
+                <legend>Personal details</legend>
+                <div className="public-registration-grid">
+                  <label className="public-registration-name">Full name
+                    <input name="name" autoComplete="name" maxLength={80} required />
+                  </label>
+                  <label className="public-registration-age">Age
+                    <input name="age" type="number" inputMode="numeric" min={1} max={120} step={1} required />
+                  </label>
+                  <label>Email<input name="email" type="email" autoComplete="email" maxLength={254} required
+                    aria-describedby="public-registration-email-note" />
+                    <small id="public-registration-email-note">Use the email you’ll sign in with later.</small>
+                  </label>
+                  <PhoneField name="phone" label="Mobile number" autoComplete="tel-national" required nationalDigits
+                    className="public-registration-mobile" describedBy="public-registration-mobile-error">
+                    <small id="public-registration-mobile-error">{indianMobileMessage}</small>
+                  </PhoneField>
+                  <label className="public-registration-wide">Address
+                    <textarea name="address" autoComplete="street-address" rows={2} maxLength={500} required />
+                  </label>
+                  <PhoneField name="emergencyContact" label="Emergency contact number" mobile={false} required />
+                  {settings.branches.length > 0 && <label>Preferred branch
+                    <select name="branch" defaultValue={settings.branches.includes(invitedBranch) ? invitedBranch : ''}>
+                      <option value="">Any branch</option>
+                      {settings.branches.map((branch) => <option key={branch}>{branch}</option>)}
+                    </select>
+                  </label>}
+                  {settings.extraLabel && <div className="public-registration-wide"><RegistrationQuestion settings={settings} /></div>}
+                </div>
+              </fieldset>
+              <fieldset className="public-registration-fields public-registration-documents">
+                <legend>{settings.photo === 'hidden' ? 'Documents' : 'Photo and documents'}</legend>
+                <p id="registration-upload-formats">JPG, JPEG or PNG</p>
+                <div className="registration-upload-list">
+                  {settings.photo !== 'hidden' && <PublicRegistrationUpload name="photo" label="Student photo"
+                    required={settings.photo !== 'optional'} />}
+                  {idDocuments.map(([kind, label, , field]) => <PublicRegistrationUpload key={kind} name={field} label={label} />)}
+                </div>
+              </fieldset>
+              {failure && <p className="portal-alert" role="alert">{failure}</p>}
+              <button className="public-registration-submit" disabled={working}>
+                {working ? 'Submitting…' : 'Submit registration'}<ActionIcon name="arrow" />
+              </button>
+            </form>}
+          </>}
+      </section>
+    </div>
+  </main>;
+}
+
 export function StudentRegistration({ request, email, settings, onRegistered, onSignOut, busy, error }) {
   const dialog = useRef(null);
   const [working, setWorking] = useState(false);
@@ -400,18 +588,9 @@ export function StudentRegistration({ request, email, settings, onRegistered, on
     {(failure || error) && <p className="portal-alert" role="alert">{failure || error}</p>}
     <form className="portal-form" onSubmit={register}>
       <label>Full name<input name="name" autoComplete="name" maxLength={80} required /></label>
-      {settings?.photo !== 'hidden' && <label>Photo <small>JPG, JPEG or PNG. Large photos are resized automatically.</small>
-        <input name="photo" type="file" accept={photoFileTypes} required={settings?.photo !== 'optional'} />
-      </label>}
-      <label>Aadhaar card photo (optional)<small>JPG, JPEG or PNG</small>
-        <input name="aadhaarPhoto" type="file" accept={photoFileTypes} />
-      </label>
-      <label>PAN card photo (optional)<small>JPG, JPEG or PNG</small>
-        <input name="panPhoto" type="file" accept={photoFileTypes} />
-      </label>
-      {settings?.extraLabel && <label>{settings.extraLabel}
-        <input name="registrationAnswer" maxLength={150} required={settings.extraRequired} />
-      </label>}
+      <RegistrationPhoto settings={settings} />
+      <RegistrationDocuments />
+      <RegistrationQuestion settings={settings} />
       <div className="student-registration-actions">
         <button type="button" className="portal-secondary" onClick={onSignOut} disabled={working || busy}>Sign out</button>
         <button className="portal-primary" disabled={working || busy}>{working ? 'Submitting…' : 'Submit registration'}</button>
@@ -530,6 +709,8 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
 
   const assignment = data?.assignment;
   const seatVacated = assignment?.state === 'vacated';
+  const canRequestRenewal = assignment?.validFrom <= data?.today && !seatVacated &&
+    assignment?.state !== 'reserved' && assignment?.type !== 'floating' && Boolean(assignment?.validUntil);
   const membershipStatus = assignment && (seatVacated ? 'Seat unassigned' :
     data.today > assignment.validUntil ? 'Expired' : !data.membershipPaid ? 'Payment pending' :
       data.today < assignment.validFrom ? 'Starts soon' : 'Active');
@@ -675,10 +856,20 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
                     {!seatVacated && <small>{shiftHours(assignment.shift, data.shiftTiming)}</small>}</div>
                 </dl>
                 <div className="portal-linked-actions">
+                  {canRequestRenewal && !data.renewalRequestedAt && <button type="button" className="portal-primary"
+                    disabled={working} onClick={() => perform(async () => {
+                      const updated = await request('student/renewal-request', {
+                        validFrom: assignment.validFrom, validUntil: assignment.validUntil,
+                      });
+                      setData(updated);
+                      setMessage('Your renewal request has been sent to the library.');
+                    })}>Request renewal</button>}
                   <a className="portal-secondary" href="#payments">{openPayment ? 'View payment request' : 'Payments'}</a>
                   <a className="portal-secondary" href="#attendance">Attendance</a>
                   <button type="button" className="portal-secondary" onClick={refresh} disabled={working}>Refresh details</button>
                 </div>
+                {canRequestRenewal && data.renewalRequestedAt &&
+                  <p className="portal-muted student-renewal-request-note">Renewal requested. The library will confirm your next term.</p>}
               </div>
             </section>
             <section className="student-portal-section" id="attendance" aria-labelledby="attendance-title" hidden={activeSection !== 'attendance'}>
@@ -886,7 +1077,8 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
             </dl>
             <div className="receipt-actions">
               <button className="portal-primary" onClick={() => window.print()}>Print receipt</button>
-              <ReceiptShare receipt={receipt} studentName={data.name} />
+              <ReceiptShare receipt={receipt} studentName={data.name} studentPhone={data.phone} assignment={assignment}
+                balancePaise={data.membershipPayment?.balancePaise} />
             </div>
           </>}
         </dialog>
@@ -911,7 +1103,63 @@ function outstandingFee(student, today) {
     ? membershipPayment?.balancePaise ?? 0 : 0;
 }
 
-function OwnerHome({ data, seatCount, reviewStudent }) {
+const expiryTags = [
+  { id: 'soon', label: '1–3 days', note: 'Includes today', min: 0, max: 3 },
+  { id: 'next', label: '4–5 days', note: 'Until expiry', min: 4, max: 5 },
+  { id: 'buffer', label: 'Buffer period', note: '1–5 days after expiry', min: -5, max: -1 },
+  { id: 'expired', label: 'Expired', note: '6+ days after expiry', min: -Infinity, max: -6 },
+];
+
+function OwnerExpiryTags({ students, today, onRenew }) {
+  const dialog = useRef(null);
+  const [selected, setSelected] = useState(null);
+  const daysUntil = ({ assignment }) => (Date.parse(assignment.validUntil) - Date.parse(today)) / dayMs;
+  const memberships = students.filter(({ assignment }) => studentStatus(assignment) === 'approved' &&
+    assignment.type !== 'floating' && assignment.validFrom <= today && assignment.validUntil >= assignment.validFrom);
+  const tags = expiryTags.map((tag) => ({ ...tag, students: memberships
+    .filter((student) => {
+      const days = daysUntil(student);
+      return days >= tag.min && days <= tag.max;
+    })
+    .sort((a, b) => tag.max < 0 ? daysUntil(b) - daysUntil(a) : daysUntil(a) - daysUntil(b)) }));
+  const active = tags.find(({ id }) => id === selected);
+
+  return <section className="portal-card owner-expiry-section" aria-labelledby="owner-expiry-title">
+    <h2 id="owner-expiry-title">Membership expiries</h2>
+    <div className="owner-expiry-tags">
+      {tags.map(({ id, label, note, students }) =>
+        <button key={id} type="button" className="owner-expiry-tag" data-expiry={id} aria-haspopup="dialog"
+          onClick={() => { setSelected(id); dialog.current.showModal(); }}>
+          <span><strong>{label}</strong><small>{note}</small></span>
+          <b>{students.length}</b>
+        </button>)}
+    </div>
+    <dialog ref={dialog} className="portal-card student-action-dialog owner-expiry-dialog"
+      aria-labelledby="owner-expiry-list-title">
+      <header className="dialog-heading">
+        <div><h2 id="owner-expiry-list-title">{active?.label ?? 'Membership expiries'}</h2>
+          {active && <p className="portal-muted">{active.note} · {active.students.length} {active.students.length === 1 ? 'student' : 'students'}</p>}
+        </div>
+        <DialogClose onClick={() => dialog.current.close()} />
+      </header>
+      {active?.students.length ? <ul className="owner-expiry-list">
+        {active.students.map(({ _id, name, assignment, renewalRequestedAt }) => <li key={_id}>
+          <span className="portal-student-initial" aria-hidden="true">{name?.trim().charAt(0).toUpperCase()}</span>
+          <div><strong>{name}</strong>
+            <small>{assignment.branch} · Seat {assignment.seat} · Expiry <time dateTime={assignment.validUntil}>{formatDate(assignment.validUntil)}</time></small>
+            {renewalRequestedAt && <small className="owner-expiry-request">Renewal requested</small>}
+          </div>
+          <button type="button" className="portal-secondary" aria-label={`Renew ${name}`} onClick={() => {
+            dialog.current.close();
+            onRenew(_id);
+          }}>Renew</button>
+        </li>)}
+      </ul> : <p className="portal-muted">No students in this group.</p>}
+    </dialog>
+  </section>;
+}
+
+function OwnerHome({ data, seatCount, reviewStudent, renewStudent }) {
   const { students, today, collections } = data;
   const recent = weekDays(today).reverse().map((day) => ({
     day,
@@ -931,7 +1179,10 @@ function OwnerHome({ data, seatCount, reviewStudent }) {
   const pending = students.filter(({ assignment }) => !assignment);
   const ending = active.filter(({ assignment }) => endingMembership(assignment, today))
     .sort((a, b) => a.assignment.validUntil.localeCompare(b.assignment.validUntil));
-  const followUps = [...pending, ...ending].slice(0, 5);
+  const requested = students.filter(({ assignment, renewalRequestedAt }) =>
+    studentStatus(assignment) === 'approved' && renewalRequestedAt)
+    .sort((a, b) => a.renewalRequestedAt.localeCompare(b.renewalRequestedAt));
+  const followUps = [...requested, ...pending, ...ending.filter(({ renewalRequestedAt }) => !renewalRequestedAt)].slice(0, 5);
 
   return (
     <section className="owner-home" aria-labelledby="owner-home-title">
@@ -939,6 +1190,7 @@ function OwnerHome({ data, seatCount, reviewStudent }) {
         <h1 id="owner-home-title">Library overview</h1>
         <p><time dateTime={today}>{formatDate(today)}</time></p>
       </header>
+      <OwnerExpiryTags students={students} today={today} onRenew={renewStudent} />
       <div className="owner-home-grid">
         <article className="owner-collections">
           <div className="owner-collections-heading">
@@ -986,14 +1238,19 @@ function OwnerHome({ data, seatCount, reviewStudent }) {
           <h2 id="owner-follow-up-title">Needs you today</h2><a href="#students">See all</a>
         </div>
         {followUps.length ? <ul>
-          {followUps.map(({ _id, name, assignment }) => <li key={_id}>
-            <a href="#students" onClick={() => reviewStudent(_id)}>
+          {followUps.map(({ _id, name, assignment, renewalRequestedAt }) => <li key={_id}>
+            <a href="#students" onClick={(event) => {
+              if (renewalRequestedAt) {
+                event.preventDefault();
+                renewStudent(_id);
+              } else reviewStudent(_id);
+            }}>
               <span className="portal-student-initial" aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>
               <span><strong>{name}</strong><small>{assignment
-                ? `Seat ${assignment.seat} · Ends ${formatDate(assignment.validUntil)}`
+                ? `Seat ${assignment.seat} · Expiry ${formatDate(assignment.validUntil)}`
                 : 'Waiting for seat assignment'}</small></span>
               <span className={`portal-student-status portal-student-status--${assignment ? 'reserved' : 'pending'}`}>
-                {assignment ? 'Expiring soon' : 'Pending approval'}
+                {renewalRequestedAt ? 'Renewal requested' : assignment ? 'Expiring soon' : 'Pending approval'}
               </span>
             </a>
           </li>)}
@@ -1161,6 +1418,7 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
   const [seats, setSeats] = useState(null);
   const [selectedStudentId, setSelectedStudentId] = useState(null);
   const [paymentFocus, setPaymentFocus] = useState(null);
+  const [renewalFocus, setRenewalFocus] = useState(null);
   const [branch, setBranch] = useState('');
   const [financeFilterTarget, setFinanceFilterTarget] = useState(null);
   const [collectionsRevision, setCollectionsRevision] = useState(0);
@@ -1176,6 +1434,39 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
   }, [request]);
 
   useEffect(() => {
+    let active = true;
+    let refreshing = false;
+
+    async function refreshStudents() {
+      if (refreshing || document.hidden || location.hash !== '#students') return;
+      refreshing = true;
+      try {
+        const { students } = await request('owner/students');
+        if (active) setData((current) => {
+          if (!current) return current;
+          const existing = new Set(current.students.map(({ _id }) => _id));
+          const added = students.filter(({ _id }) => !existing.has(_id));
+          return added.length ? { ...current, students: [...added, ...current.students] } : current;
+        });
+      } catch {
+        // The next refresh will retry while the directory stays open.
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    const timer = window.setInterval(refreshStudents, 15_000);
+    window.addEventListener('hashchange', refreshStudents);
+    document.addEventListener('visibilitychange', refreshStudents);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('hashchange', refreshStudents);
+      document.removeEventListener('visibilitychange', refreshStudents);
+    };
+  }, [request]);
+
+  useEffect(() => {
     if (!collectionsRevision) return;
     let active = true;
     request('owner/collections').then((report) => {
@@ -1183,6 +1474,47 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
     }).catch((problem) => { if (active) setFailure(problem.message); });
     return () => { active = false; };
   }, [collectionsRevision, request]);
+
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    async function refreshRenewalRequests() {
+      if (loading || document.hidden || !['', '#home'].includes(location.hash)) return;
+      loading = true;
+      try {
+        const { students, today } = await request('owner/renewal-requests');
+        if (!active) return;
+        const pending = new Map(students.map((student) => [student._id, student]));
+        setData((current) => {
+          if (!current) return current;
+          let changed = current.today !== today;
+          const updated = current.students.map((student) => {
+            const incoming = pending.get(student._id);
+            if (incoming && (incoming.assignment?.validFrom !== student.assignment?.validFrom ||
+                incoming.assignment?.validUntil !== student.assignment?.validUntil)) return student;
+            const renewalRequestedAt = incoming?.renewalRequestedAt;
+            if (student.renewalRequestedAt === renewalRequestedAt) return student;
+            changed = true;
+            return { ...student, renewalRequestedAt };
+          });
+          return changed ? { ...current, today, students: updated } : current;
+        });
+      } catch {
+        // Retry while the owner dashboard is open.
+      } finally {
+        loading = false;
+      }
+    }
+    const timer = window.setInterval(refreshRenewalRequests, 15_000);
+    window.addEventListener('hashchange', refreshRenewalRequests);
+    document.addEventListener('visibilitychange', refreshRenewalRequests);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('hashchange', refreshRenewalRequests);
+      document.removeEventListener('visibilitychange', refreshRenewalRequests);
+    };
+  }, [request]);
 
   async function handle(event, path, onSuccess) {
     event.preventDefault();
@@ -1213,9 +1545,30 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
     }));
   }
 
+  function removeStudent(id) {
+    setData((current) => {
+      if (!current) return current;
+      const students = current.students.filter((entry) => entry._id !== id);
+      return { ...current, students };
+    });
+    setSelectedStudentId((current) => (current === id ? null : current));
+    setPaymentFocus((current) => (current === id ? null : current));
+    setRenewalFocus((current) => (current === id ? null : current));
+    refreshCollections();
+  }
+
   function openStudentPayments(id) {
     setSelectedStudentId(id);
     setPaymentFocus(id);
+  }
+
+  function renewStudent(id) {
+    setFailure('');
+    setMessage('');
+    setPaymentFocus(null);
+    setSelectedStudentId(id);
+    setRenewalFocus(id);
+    location.hash = 'students';
   }
 
   function refreshCollections() {
@@ -1223,7 +1576,6 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
   }
 
   function renderBranchFilter(section) {
-    if (section === 'registration-qr') return null;
     if (section === 'finance' && data) return <div ref={setFinanceFilterTarget} />;
     return <BranchFilter value={branch} onChange={setBranch} options={[
       ['', 'All branches'],
@@ -1236,7 +1588,7 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
     <PortalShell title="Owner workspace" className="owner-portal" onSignOut={onSignOut} busy={busy} sidebar
       renderTopbarAction={renderBranchFilter}
       navigation={[['home', 'Home'], ['branches', 'Branches'], ['staff-access', 'Staff'], ['bookings', 'Seats'], ['students', 'Students'],
-        ['finance', 'Finance'],
+        ['finance', 'Finance'], ['revenue', 'Revenue'],
         ['enquiries', 'Enquiries'],
         ['settings', 'Settings'], ['registration-qr', 'Join QR'],
       ]}>
@@ -1250,19 +1602,51 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
         {data && <>
           {activeSection === 'staff-access' && <AttendanceStaffAccess request={request} branchFilter={branch} branches={branches} />}
           {activeSection === 'branches' && <BranchDirectory request={request} names={visibleBranches} seats={seats}
-            branchFilter={branch} details={data.branchDetails ?? []} onChange={(changed, removed) => {
+            branchFilter={branch} details={data.branchDetails ?? []} onChange={(changed, removed, previousName) => {
+              const oldName = previousName || changed.name;
+              const renamed = !removed && previousName && previousName !== changed.name;
               if (removed) setBranch((current) => current === changed.name ? '' : current);
+              else if (renamed) setBranch((current) => current === previousName ? changed.name : current);
+              if (renamed) {
+                setSeats((current) => current && current.map((seat) => seat.branch === previousName
+                  ? { ...seat, branch: changed.name, key: seatKey(changed.name, seat.floor ?? defaultSeatFloor, seat.seat) } : seat));
+              }
               setData((current) => {
                 const movedStaff = !removed && Array.isArray(changed.staff) ? new Set(changed.staff) : null;
                 const previousDetails = (current.branchDetails ?? [])
-                  .filter((entry) => entry.name !== changed.name)
+                  .filter((entry) => entry.name !== changed.name && entry.name !== oldName)
                   .map((entry) => movedStaff && Array.isArray(entry.staff)
                     ? { ...entry, staff: entry.staff.filter((email) => !movedStaff.has(email)) }
                     : entry);
+                const nextStudents = renamed ? current.students.map((student) => {
+                  const updates = {};
+                  if (student.intakeBranch === previousName) updates.intakeBranch = changed.name;
+                  if (student.assignment?.branch === previousName) {
+                    updates.assignment = { ...student.assignment, branch: changed.name };
+                  }
+                  if (student.shiftTimings && typeof student.shiftTimings === 'object') {
+                    const nextTimings = {};
+                    let timingChanged = false;
+                    for (const [key, entry] of Object.entries(student.shiftTimings)) {
+                      if (entry?.branch === previousName) {
+                        nextTimings[key] = { ...entry, branch: changed.name };
+                        timingChanged = true;
+                      } else {
+                        nextTimings[key] = entry;
+                      }
+                    }
+                    if (timingChanged) updates.shiftTimings = nextTimings;
+                  }
+                  return Object.keys(updates).length ? { ...student, ...updates } : student;
+                }) : current.students;
+                const nextShiftDefaults = renamed ? (current.shiftDefaults ?? []).map((entry) =>
+                  entry.branch === previousName ? { ...entry, branch: changed.name } : entry) : current.shiftDefaults;
                 return {
                   ...current,
-                  branches: [...new Set([...(current.branches ?? []).filter((name) => name !== changed.name), ...(removed ? [] : [changed.name])])],
+                  branches: [...new Set([...(current.branches ?? []).filter((name) => name !== changed.name && name !== oldName), ...(removed ? [] : [changed.name])])],
                   branchDetails: [...previousDetails, ...(removed ? [] : [changed])],
+                  students: nextStudents,
+                  shiftDefaults: nextShiftDefaults,
                 };
               });
             }} />}
@@ -1273,9 +1657,11 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
               updateStudent(student);
               refreshCollections();
             }} />}
+          {activeSection === 'revenue' && <RevenueWorkspace request={request} today={data.today}
+            branch={branch} amountLabel={amountLabel} formatDate={formatDate} />}
           {activeSection === 'home' && <OwnerHome data={{ ...data, students: visibleStudents,
             collections: branch ? data.collections.filter(({ _id }) => inBranch(_id.branch)) : data.collections,
-          }} seatCount={seatCount} reviewStudent={setSelectedStudentId} />}
+          }} seatCount={seatCount} reviewStudent={setSelectedStudentId} renewStudent={renewStudent} />}
           {activeSection === 'settings' && <section className="owner-settings" aria-labelledby="workspace-settings-title">
             <header className="workspace-heading">
               <div>
@@ -1340,30 +1726,36 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
               })} />}</>}
             {!branch && settingsTab === 'website' && <PublicLibrarySettings request={request} encodePhoto={photoData} />}
           </section>}
-          <section className="owner-qr-page" id="registration-qr" hidden={activeSection !== 'registration-qr'}>
+          {activeSection === 'registration-qr' && <section className="owner-qr-page" id="registration-qr">
             <header className="workspace-heading">
               <div>
                 <h1>Join QR</h1>
-                <p>Share this QR code or registration link with new students.</p>
+                <p>Students can scan the QR to register. New entries appear under Students → Pending.</p>
               </div>
               <a className="portal-secondary" href="#students">← Back to students</a>
             </header>
             <div className="portal-card portal-qr-card">
-              <h2>Registration QR</h2>
-              <QrLink url={data.registrationUrl} label="Student registration QR" downloadName="vision-space-join-qr.gif" />
-              {new URL(data.registrationUrl).hostname === 'localhost' &&
-                <p className="portal-muted">This QR opens on this computer. Set the app’s public address before sharing it with students.</p>}
+              <h2>{branch ? `Registration QR · ${branch}` : 'Student registration QR'}</h2>
+              <QrLink url={data.registrationUrl + (branch ? '?' + new URLSearchParams({ branch }) : '')}
+                label="Student registration QR" downloadName="vision-space-join-qr.gif" />
+              {data.registrationOnLan
+                ? <p className="portal-muted">Phones must be on the same network as this computer while Vision Space is running.</p>
+                : ['localhost', '127.0.0.1', '[::1]'].includes(new URL(data.registrationUrl).hostname)
+                  && <p className="portal-muted">Connect this computer to your local network to share the QR with phones.</p>}
             </div>
-          </section>
+          </section>}
           {activeSection === 'students' && <StudentWorkspace
             students={visibleStudents} allStudents={data.students} branch={branch} seats={seats} shifts={data.shifts}
             paymentFocus={paymentFocus} whatsapp={data.whatsapp}
+            renewalFocus={renewalFocus} onRenewalOpened={() => setRenewalFocus(null)}
             renewalMonths={renewalMonths} shiftDefaults={data.shiftDefaults ?? []}
             selectedId={selectedStudentId} setSelectedId={setSelectedStudentId} today={data.today}
             working={working} failure={failure} handle={handle} request={request} onCreated={(created) => {
-              setData((current) => ({ ...current, students: [...created, ...current.students] }));
+              const createdIds = new Set(created.map(({ _id }) => _id));
+              setData((current) => ({ ...current, students: [...created, ...current.students.filter(({ _id }) => !createdIds.has(_id))] }));
             }}
-            updateStudent={updateStudent} recordReceipt={refreshCollections} setMessage={setMessage} />}
+            updateStudent={updateStudent} onDeleted={removeStudent} registeredBranches={branches}
+            recordReceipt={refreshCollections} setMessage={setMessage} />}
 
         </>}
       </>}
@@ -1784,8 +2176,10 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
 
 function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDelete }) {
   const filterId = useId();
+  const permissionsDialog = useRef(null);
   const [search, setSearch] = useState('');
   const [checkedEmails, setCheckedEmails] = useState([]);
+  const [viewingPermissions, setViewingPermissions] = useState(null);
   const selected = new Set(staff.filter(({ email }) => checkedEmails.includes(email)).map(({ email }) => email));
   const term = search.trim().toLowerCase();
   const visible = staff.filter(({ email, name, phone, role, branch }) => (!selected.size || selected.has(email)) &&
@@ -1795,6 +2189,11 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
     if (checked) selected.add(email);
     else selected.delete(email);
     setCheckedEmails([...selected]);
+  }
+
+  function openPermissions(person) {
+    setViewingPermissions(person);
+    permissionsDialog.current?.showModal();
   }
 
   return <section className="staff-roster" aria-labelledby="staff-list-title">
@@ -1838,7 +2237,15 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
             </div></td>
             <td data-label="Mobile">{phone ? `+91 ${phone}` : '—'}</td>
             <td data-label="Branch">{assignedBranch || <span className="portal-student-status portal-student-status--pending">Unassigned</span>}</td>
-            <td data-label="Permissions">{assigned.length ? <ul className="staff-grants">{assigned.map((key) => <li key={key}>{labels[key]}</li>)}</ul> : 'No permissions'}</td>
+            <td data-label="Permissions">
+              <button type="button" className="portal-secondary staff-permissions-trigger" aria-haspopup="dialog"
+                title={`View permissions for ${name || email}`}
+                aria-label={`View permissions for ${name || email} (${assigned.length})`}
+                onClick={() => openPermissions(person)}>
+                <ActionIcon name="eye" />
+                <span>{assigned.length ? `${assigned.length} ${assigned.length === 1 ? 'permission' : 'permissions'}` : 'None'}</span>
+              </button>
+            </td>
             <td><div className="staff-access-actions staff-roster-actions">
               <button type="button" className="portal-secondary" disabled={working} aria-haspopup="dialog" title="Edit staff"
                 aria-label={`Edit staff details for ${name || email}`} onClick={() => onEdit(person)}><ActionIcon name="edit" /></button>
@@ -1850,6 +2257,42 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
           </tr>;
         })}</tbody>
       </table></div>}
+    <dialog ref={permissionsDialog} className="portal-card student-action-dialog staff-permissions-dialog"
+      aria-labelledby="staff-permissions-title" onClose={() => setViewingPermissions(null)}>
+      {viewingPermissions && (() => {
+        const assignedSet = new Set(viewingPermissions.permissions ?? []);
+        const grouped = staffSections.map((section) => ({
+          ...section,
+          granted: [section.key, ...section.actions.map(([id]) => id)].filter((id) => assignedSet.has(id)),
+        })).filter(({ granted }) => granted.length > 0);
+        const total = assignedSet.size;
+        return <>
+          <header className="dialog-heading">
+            <div>
+              <h2 id="staff-permissions-title">Permissions</h2>
+              <p className="portal-muted">{viewingPermissions.name || viewingPermissions.email}{viewingPermissions.branch ? ` · ${viewingPermissions.branch}` : ' · Unassigned'}</p>
+            </div>
+            <DialogClose label="Close permissions" onClick={() => permissionsDialog.current.close()} />
+          </header>
+          {total ? <div className="staff-permissions-groups">
+            {grouped.map((section) => <section key={section.key} className="staff-permissions-group">
+              <h3>{section.title}</h3>
+              <ul className="staff-grants">
+                {section.granted.map((key) => <li key={key}>{labels[key] ?? key}</li>)}
+              </ul>
+            </section>)}
+          </div> : <p className="portal-muted">No permissions assigned yet.</p>}
+          <div className="student-profile-footer">
+            <button type="button" className="portal-secondary" onClick={() => permissionsDialog.current.close()}>Close</button>
+            <button type="button" className="portal-primary" disabled={working} onClick={() => {
+              const target = viewingPermissions;
+              permissionsDialog.current.close();
+              onEdit(target);
+            }}><ActionIcon name="edit" />Edit access</button>
+          </div>
+        </>;
+      })()}
+    </dialog>
   </section>;
 }
 
@@ -2038,7 +2481,7 @@ function StudentIntake({ request, onCreated, branch }) {
   return <div className="student-intake-actions">
     <button type="button" className="portal-primary" onClick={() => open('manual')}><ActionIcon name="add" />Add student</button>
     <button type="button" className="portal-secondary" onClick={() => open('import')}><ActionIcon name="import" />Import students</button>
-    <a className="student-add-link" href="#registration-qr"><ActionIcon name="invite" />Invite student</a>
+    <a className="student-add-link" href="#registration-qr"><ActionIcon name="invite" />Registration QR</a>
     <dialog ref={dialog} className="portal-card student-action-dialog" aria-labelledby="student-intake-title"
       onCancel={(event) => { if (working) event.preventDefault(); }}>
       <div className="portal-section-heading">
@@ -2068,7 +2511,7 @@ function StudentIntake({ request, onCreated, branch }) {
 }
 
 function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftDefaults, whatsapp, paymentFocus, selectedId, setSelectedId, today,
-  working, failure, handle, request, onCreated, updateStudent, recordReceipt, setMessage, renewalMonths }) {
+  working, failure, handle, request, onCreated, updateStudent, onDeleted, registeredBranches, recordReceipt, setMessage, renewalMonths, renewalFocus, onRenewalOpened }) {
   const [query, setQuery] = useState('');
   const newSince = new Date(Date.parse(today) - 6 * dayMs).toISOString().slice(0, 10);
   const [status, setStatus] = useState('all');
@@ -2179,9 +2622,12 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
           </ul>
           <div className="student-workspace-detail" id="student-workspace-selection" ref={detail} tabIndex={-1}>
             <StudentWorkspaceDetail key={selected._id} student={selected} students={allStudents} seats={seats} shifts={shifts}
+              defaultBranch={branch}
+              openRenewal={renewalFocus === selected._id} onRenewalOpened={onRenewalOpened}
               renewalMonths={renewalMonths} shiftDefaults={shiftDefaults} whatsapp={whatsapp}
               working={working} failure={failure}
-              today={today} handle={handle} request={request} updateStudent={updateStudent} recordReceipt={recordReceipt}
+              today={today} handle={handle} request={request} updateStudent={updateStudent} onDeleted={onDeleted}
+              registeredBranches={registeredBranches} recordReceipt={recordReceipt}
               setMessage={setMessage} />
           </div>
         </div>
@@ -2191,11 +2637,17 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
 }
 
 function StudentWorkspaceDetail({ student, students, seats, shifts, working, failure, today, handle,
-  request, updateStudent, recordReceipt, setMessage, renewalMonths, shiftDefaults, whatsapp }) {
+  defaultBranch = '',
+  request, updateStudent, onDeleted, registeredBranches = [], recordReceipt, setMessage, renewalMonths, shiftDefaults, whatsapp, openRenewal, onRenewalOpened }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState('');
   const assignmentDialog = useRef(null);
   const removeAssignmentDialog = useRef(null);
   const profileDialog = useRef(null);
+  const editProfileDialog = useRef(null);
+  const deleteProfileDialog = useRef(null);
   const membershipEnd = useRef(null);
   const [renewing, setRenewing] = useState(false);
   const [seatToRemove, setSeatToRemove] = useState(null);
@@ -2211,8 +2663,13 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
   const [draftTiming, setDraftTiming] = useState(null);
   const [validFrom, setValidFrom] = useState(assignment?.validFrom ?? today);
   const [validUntil, setValidUntil] = useState(assignment?.validUntil ?? '');
+  const [selectedMonths, setSelectedMonths] = useState(null);
   const [feeAmount, setFeeAmount] = useState(rupeeInput(assignment?.feePaise));
   const branches = [...new Set(seats?.map((item) => item.branch))];
+  const matchedDefaultBranch = defaultBranch
+    ? branches.find((name) => name === defaultBranch || name.toLowerCase() === defaultBranch.toLowerCase()) ?? ''
+    : '';
+  const initialBranch = assignment?.branch || matchedDefaultBranch;
   const branchSeats = (seats?.filter((item) => item.branch === branch) ?? []).sort((first, second) =>
     (first.floor ?? '').localeCompare(second.floor ?? '', undefined, { numeric: true, sensitivity: 'base' }) ||
     (first.seat ?? '').localeCompare(second.seat ?? '', undefined, { numeric: true, sensitivity: 'base' }));
@@ -2263,15 +2720,24 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
 
   function openAssignment(isRenew) {
     setRenewing(isRenew);
-    setBranch(assignment?.branch ?? '');
+    setBranch(initialBranch);
     setSelectedSeat(assignment ? seatKey(assignment.branch, assignment.floor ?? defaultSeatFloor, assignment.seat) : '');
     setSelectedShift(assignment?.shift ?? '');
     setDraftTiming(null);
-    setValidFrom(isRenew && seat ? (seat.validUntil < today ? today : nextTerm) : (assignment?.validFrom ?? today));
-    setValidUntil(isRenew ? '' : (assignment?.validUntil ?? ''));
+    const start = isRenew && seat ? (seat.validUntil < today ? today : nextTerm) : (assignment?.validFrom ?? today);
+    const end = isRenew ? '' : (assignment?.validUntil ?? '');
+    setValidFrom(start);
+    setValidUntil(end);
+    setSelectedMonths(end ? renewalMonths.find((months) => renewalEnd(start, months) === end) ?? null : null);
     setFeeAmount(rupeeInput(isRenew ? assignment?.feePaise : seat?.feePaise));
     assignmentDialog.current.showModal();
   }
+
+  useEffect(() => {
+    if (!openRenewal) return;
+    if (status === 'approved' && seat?.type !== 'floating' && !assignmentDialog.current.open) openAssignment(true);
+    onRenewalOpened();
+  }, [openRenewal]);
 
   async function removeAssignment() {
     const { students: currentStudents } = await request('owner/bookings');
@@ -2301,6 +2767,50 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
     }
   }
 
+  const branchOptions = [...new Set([...registeredBranches, ...branches, ...(student.intakeBranch ? [student.intakeBranch] : [])])];
+
+  async function saveProfileEdit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setProfileBusy(true);
+    setProfileError('');
+    try {
+      const payload = {
+        name: form.get('name'),
+        email: form.get('email'),
+        phone: form.get('phone') ?? '',
+        age: form.get('age') ?? '',
+        emergencyContact: form.get('emergencyContact') ?? '',
+        address: form.get('address') ?? '',
+        ...(branchOptions.length > 0 && { intakeBranch: form.get('intakeBranch') ?? '' }),
+      };
+      const { student: updated } = await request(`owner/students/${_id}/edit`, payload);
+      updateStudent(updated);
+      editProfileDialog.current.close();
+      setMessage('Student profile updated.');
+    } catch (problem) {
+      setProfileError(problem.message);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function confirmProfileDelete(event) {
+    event.preventDefault();
+    setProfileBusy(true);
+    setProfileError('');
+    try {
+      await request(`owner/students/${_id}/delete`, {});
+      deleteProfileDialog.current.close();
+      onDeleted(_id);
+      setMessage('Student profile deleted.');
+    } catch (problem) {
+      setProfileError(problem.message);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
   return (
     <>
       <section className="student-workspace-profile" aria-labelledby="student-profile-name">
@@ -2319,9 +2829,76 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
           {status === 'approved' && <span className={`portal-student-status portal-student-status--${student.membershipPaid ? 'approved' : 'pending'}`}>
             {student.membershipPaid ? 'Payment confirmed' : 'Payment pending'}
           </span>}
-          <button type="button" className="portal-secondary student-view-profile" aria-haspopup="dialog"
-            onClick={() => { setDocError(''); setDocNotice(''); setProfileOpen(true); profileDialog.current.showModal(); }}>View profile <span aria-hidden="true">↗</span></button>
+          <div className="student-profile-actions" role="group" aria-label="Profile actions">
+            <button type="button" className="portal-secondary portal-icon-button" aria-haspopup="dialog"
+              aria-label="View profile" title="View profile"
+              onClick={() => { setDocError(''); setDocNotice(''); setProfileOpen(true); profileDialog.current.showModal(); }}>
+              <ActionIcon name="eye" />
+            </button>
+            <button type="button" className="portal-secondary portal-icon-button" aria-haspopup="dialog"
+              aria-label="Edit profile" title="Edit profile" disabled={working || profileBusy}
+              onClick={() => { setProfileError(''); setEditingProfile(true); editProfileDialog.current.showModal(); }}>
+              <ActionIcon name="edit" />
+            </button>
+            <button type="button" className="portal-secondary portal-icon-button ui-danger" aria-haspopup="dialog"
+              aria-label="Delete profile" title="Delete profile" disabled={working || profileBusy}
+              onClick={() => { setProfileError(''); deleteProfileDialog.current.showModal(); }}>
+              <ActionIcon name="delete" />
+            </button>
+          </div>
         </div>
+        <dialog ref={editProfileDialog} className="portal-card student-action-dialog student-profile-dialog"
+          aria-labelledby="owner-edit-student-title" onClose={() => { setEditingProfile(false); setProfileError(''); }}
+          onCancel={(event) => { if (profileBusy) event.preventDefault(); }}>
+          <header className="dialog-heading student-profile-heading">
+            <h2 id="owner-edit-student-title">Edit student profile</h2>
+            <DialogClose label="Close edit student profile" onClick={() => editProfileDialog.current.close()} disabled={profileBusy} />
+          </header>
+          {editingProfile && <form className="portal-form" onSubmit={saveProfileEdit}>
+            <label>Full name<input name="name" defaultValue={name} maxLength={80} required /></label>
+            <label>Email<input name="email" type="email" defaultValue={email} maxLength={254} required /></label>
+            <PhoneField label="Mobile number (optional)" name="phone" defaultValue={phone} nationalDigits />
+            <label>Age (optional)<input name="age" type="number" inputMode="numeric" min={1} max={120} step={1}
+              defaultValue={student.age ?? ''} /></label>
+            <PhoneField label="Emergency contact (optional)" name="emergencyContact"
+              defaultValue={student.emergencyContact} mobile={false} nationalDigits />
+            {branchOptions.length > 0 && <label>Preferred branch (optional)
+              <select name="intakeBranch" defaultValue={student.intakeBranch ?? ''}>
+                <option value="">Any branch</option>
+                {branchOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </label>}
+            <label>Address (optional)<textarea name="address" rows={2} maxLength={500}
+              defaultValue={student.address ?? ''} /></label>
+            {profileError && <p className="portal-alert" role="alert">{profileError}</p>}
+            <div className="student-profile-footer">
+              <button type="button" className="portal-secondary" disabled={profileBusy}
+                onClick={() => editProfileDialog.current.close()}>Cancel</button>
+              <button className="portal-primary" disabled={profileBusy}>{profileBusy ? 'Saving…' : 'Save changes'}</button>
+            </div>
+          </form>}
+        </dialog>
+        <dialog ref={deleteProfileDialog} className="portal-card student-action-dialog"
+          aria-labelledby="owner-delete-student-title" onClose={() => setProfileError('')}
+          onCancel={(event) => { if (profileBusy) event.preventDefault(); }}>
+          <header className="dialog-heading student-action-heading">
+            <h3 id="owner-delete-student-title">Delete student profile</h3>
+            <DialogClose label="Close delete student profile" onClick={() => deleteProfileDialog.current.close()} disabled={profileBusy} />
+          </header>
+          <p>
+            Permanently delete <strong>{name || email}</strong>{email && name ? ` (${email})` : ''}?{' '}
+            {seat ? `Their seat (${seat.seat} · ${seat.floor ?? defaultSeatFloor}) will become available again. ` : ''}
+            Their profile, attendance, and payment history will be removed and this cannot be undone.
+          </p>
+          {profileError && <p className="portal-alert" role="alert">{profileError}</p>}
+          <form className="student-profile-footer" onSubmit={confirmProfileDelete}>
+            <button type="button" className="portal-secondary" disabled={profileBusy}
+              onClick={() => deleteProfileDialog.current.close()}>Cancel</button>
+            <button className="portal-primary ui-danger" disabled={profileBusy}>
+              <ActionIcon name="delete" />{profileBusy ? 'Deleting…' : 'Delete profile'}
+            </button>
+          </form>
+        </dialog>
         <dialog ref={profileDialog} className="portal-card student-action-dialog owner-student-profile-dialog"
           aria-labelledby="owner-student-profile-title" onClose={() => setProfileOpen(false)}>
           <header className="dialog-heading">
@@ -2344,6 +2921,7 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
               ['Extra registration field', student.registrationAnswer],
               ['Age', student.age],
               ['Address', student.address],
+              ['Preferred branch', student.intakeBranch],
             ].map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
@@ -2412,6 +2990,7 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
           setSelectedShift('');
           setValidFrom('');
           setValidUntil('');
+          setSelectedMonths(null);
           removeAssignmentDialog.current.close();
           setMessage('Seat assignment removed.');
         })}>
@@ -2440,12 +3019,16 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
             }
             updateStudent(student);
             assignmentDialog.current?.close();
-            setMessage('Student assignment saved.');
+            setMessage(renewing ? 'Membership renewed.' : 'Student assignment saved.');
           })}>
-          {renewing && <input type="hidden" name="intent" value="renew" />}
+          {renewing && <>
+            <input type="hidden" name="intent" value="renew" />
+            <input type="hidden" name="previousValidFrom" value={assignment?.validFrom ?? ''} />
+            <input type="hidden" name="previousValidUntil" value={assignment?.validUntil ?? ''} />
+          </>}
           <fieldset className="student-assignment-group">
             <legend>Seat location</legend>
-            <div className="student-assignment-fields">
+            <div className="student-assignment-fields student-assignment-fields--location">
               <SeatDropdown name="branch" label="Branch" value={branch} below disabled={!branches.length}
                 placeholder={seats ? undefined : 'Loading branches…'} choices={branches.map((name) => ({ value: name, label: name }))}
                 onChange={(name) => {
@@ -2462,12 +3045,18 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
                   setDraftTiming(null);
                   if (!seat?.feePaise) setFeeAmount(rupeeInput(defaultFor(branch, shift)?.feePaise));
                 }} />
+            </div>
+            {selectedShift && <div className="student-shift-timing" key={branch + selectedShift + timing?.start + timing?.end}>
+              <p>{selectedShift} · {shiftHours(selectedShift, activeTiming)}</p>
+              {showTimingEditor && <ShiftTimingFields timing={timing} working={working} onTimingChange={setDraftTiming} />}
+            </div>}
+            <div className="student-assignment-fields student-assignment-seat-row">
               <SeatDropdown name="seatChoice"
-                label={branch && selectedShift ? `Seat (${availableSeats.length} free)` : 'Seat'}
+                label={branch && selectedShift ? `Seat (${availableSeats.length} free for selected time)` : 'Seat'}
                 value={effectiveSelectedSeat} below searchable
                 disabled={!branch || !selectedShift || !availableSeats.length}
-                placeholder={!branch ? 'Select branch first' : !selectedShift ? 'Select shift first' : !availableSeats.length ? 'No seats available' : 'Select seat'}
-                emptyMessage="No seats available for this shift"
+                placeholder={!branch ? 'Select branch first' : !selectedShift ? 'Select shift first' : !availableSeats.length ? 'No seats available for this time' : 'Select seat'}
+                emptyMessage="No seats available for this time"
                 choices={availableSeats.map(({ key, floor, seat, type }) => ({
                   value: key,
                   label: `${seat} · ${floor}`,
@@ -2476,22 +3065,22 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
                 onChange={setSelectedSeat} />
               <input type="hidden" name="seat" value={selectedLocation?.seat ?? ''} />
               <input type="hidden" name="floor" value={selectedLocation?.floor ?? ''} />
+              {showTimingEditor && activeTiming?.start && activeTiming?.end && <>
+                <input type="hidden" name="shiftStart" value={activeTiming.start} />
+                <input type="hidden" name="shiftEnd" value={activeTiming.end} />
+              </>}
             </div>
-            {selectedShift && <div className="student-shift-timing" key={branch + selectedShift + timing?.start + timing?.end}>
-              <p>{selectedShift} · {shiftHours(selectedShift, activeTiming)}</p>
-              {showTimingEditor && <ShiftTimingFields timing={timing} working={working} onTimingChange={setDraftTiming} />}
-            </div>}
             {seats?.length === 0 && <p className="portal-muted">Add a branch and seat under <a href="#bookings" onClick={() => assignmentDialog.current.close()}>Seats</a> first.</p>}
           </fieldset>
           <fieldset className="student-assignment-group">
             <legend>Membership validity</legend>
             {renewalMonths.length > 0 && <div className="student-renewal-options" aria-label="Quick duration">
               {renewalMonths.map((months) => {
-                const startBase = renewing && seat ? nextTerm : (validFrom || today);
+                const startBase = validFrom || (renewing && seat ? (seat.validUntil < today ? today : nextTerm) : today);
                 const end = renewalEnd(startBase, months);
                 return <button type="button" key={months} className="portal-secondary" aria-pressed={validUntil === end} onClick={() => {
-                  if (renewing && seat && seat.validUntil < today) setValidFrom(today);
-                  else if (!validFrom) setValidFrom(today);
+                  if (!validFrom) setValidFrom(startBase);
+                  setSelectedMonths(months);
                   setValidUntil(end);
                 }}>
                   <strong>{months} {months === 1 ? 'month' : 'months'}</strong>
@@ -2502,11 +3091,25 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
             <div className="student-assignment-fields">
               <MembershipDatePicker label="Valid from" name="validFrom" value={validFrom} today={today}
                 onChange={(value) => {
+                  const previousStart = validFrom || today;
                   setValidFrom(value);
-                  if (validUntil && validUntil < value) setValidUntil('');
+                  if (!value) return;
+                  const duration = selectedMonths ?? (validUntil
+                    ? renewalMonths.find((months) => renewalEnd(previousStart, months) === validUntil) ?? null
+                    : null);
+                  if (duration) {
+                    setSelectedMonths(duration);
+                    setValidUntil(renewalEnd(value, duration));
+                  } else if (validUntil && validUntil < value) {
+                    setValidUntil('');
+                  }
                 }} />
               <MembershipDatePicker label="Valid until" name="validUntil" value={validUntil} min={validFrom}
-                today={today} onChange={setValidUntil} buttonRef={membershipEnd} />
+                today={today} onChange={(value) => {
+                  setValidUntil(value);
+                  const startBase = validFrom || today;
+                  setSelectedMonths(value ? renewalMonths.find((months) => renewalEnd(startBase, months) === value) ?? null : null);
+                }} buttonRef={membershipEnd} />
             </div>
           </fieldset>
           <fieldset className="student-assignment-group">
@@ -2534,7 +3137,7 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
                 !selectedShift || !selectedLocation}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
                 strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
-              {assignment ? 'Save assignment' : 'Approve student'}
+              {renewing ? 'Save renewal' : assignment ? 'Save assignment' : 'Approve student'}
             </button>
           </div>
         </form>
@@ -2572,7 +3175,7 @@ function QrLink({ url, label, payment = false, preview = false, downloadName }) 
       const code = qrcode(0, 'M');
       code.addData(url);
       code.make();
-      if (active) setImage({ url, src: code.createDataURL(5, 15) });
+      if (active) setImage({ url, src: code.createDataURL(5, 20) });
     }).catch(() => { if (active) setFailedUrl(url); });
     return () => { active = false; };
   }, [url]);

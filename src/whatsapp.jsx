@@ -1,16 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { DialogClose } from './dialog-close.jsx';
+import { createReceiptPdf } from './receipt-pdf.js';
 
 const receipts = {
   en: {
-    locale: 'en-IN', title: 'Vision Space payment receipt', student: 'Student', number: 'Receipt number',
+    locale: 'en-IN', title: 'Payment receipt', student: 'Student', number: 'Receipt number',
+    studentInfo: 'Student information', membership: 'Membership details', payment: 'Payment details',
+    phone: 'Mobile number', branch: 'Branch', seat: 'Seat', shift: 'Shift', period: 'Membership period',
+    fee: 'Membership fee', due: 'Balance due', reference: 'UPI reference',
     date: 'Date', amount: 'Amount received', method: 'Payment method', methods: { Cash: 'Cash', Other: 'Other' },
   },
   hi: {
-    locale: 'hi-IN', title: 'Vision Space भुगतान रसीद', student: 'विद्यार्थी', number: 'रसीद संख्या',
+    locale: 'hi-IN', title: 'भुगतान रसीद', student: 'विद्यार्थी', number: 'रसीद संख्या',
+    studentInfo: 'विद्यार्थी की जानकारी', membership: 'सदस्यता की जानकारी', payment: 'भुगतान की जानकारी',
+    phone: 'मोबाइल नंबर', branch: 'शाखा', seat: 'सीट', shift: 'शिफ्ट', period: 'सदस्यता अवधि',
+    fee: 'सदस्यता शुल्क', due: 'बकाया राशि', reference: 'UPI संदर्भ',
     date: 'तारीख', amount: 'प्राप्त राशि', method: 'भुगतान का तरीका', methods: { Cash: 'नकद', Other: 'अन्य' },
   },
   gu: {
-    locale: 'gu-IN', title: 'Vision Space ચુકવણીની રસીદ', student: 'વિદ્યાર્થી', number: 'રસીદ નંબર',
+    locale: 'gu-IN', title: 'ચુકવણીની રસીદ', student: 'વિદ્યાર્થી', number: 'રસીદ નંબર',
+    studentInfo: 'વિદ્યાર્થીની માહિતી', membership: 'સભ્યપદની વિગતો', payment: 'ચુકવણીની વિગતો',
+    phone: 'મોબાઇલ નંબર', branch: 'શાખા', seat: 'બેઠક', shift: 'પાળી', period: 'સભ્યપદની અવધિ',
+    fee: 'સભ્યપદ ફી', due: 'બાકી રકમ', reference: 'UPI સંદર્ભ',
     date: 'તારીખ', amount: 'મળેલી રકમ', method: 'ચુકવણીની રીત', methods: { Cash: 'રોકડ', Other: 'અન્ય' },
   },
 };
@@ -20,25 +31,125 @@ export function whatsappLink(message, phone = '') {
   return 'https://wa.me/' + (/^\d{10}$/.test(mobile) ? '91' + mobile : '') + '?text=' + encodeURIComponent(message);
 }
 
-export function receiptMessage(receipt, studentName, language) {
+function receiptFormatting(language) {
   const copy = receipts[language];
-  const date = new Intl.DateTimeFormat(copy.locale, { dateStyle: 'medium', timeZone: 'UTC' })
-    .format(new Date(receipt.date + 'T00:00:00Z'));
-  const amount = new Intl.NumberFormat(copy.locale, { style: 'currency', currency: 'INR' })
-    .format(receipt.amountPaise / 100);
-  return [copy.title, `${copy.student}: ${studentName}`, `${copy.number}: ${receipt._id}`, `${copy.date}: ${date}`,
-    `${copy.amount}: ${amount}`, `${copy.method}: ${copy.methods[receipt.method] ?? receipt.method}`].join('\n');
+  const date = new Intl.DateTimeFormat(copy.locale, { dateStyle: 'medium', timeZone: 'UTC' });
+  const money = new Intl.NumberFormat(copy.locale, { style: 'currency', currency: 'INR' });
+  return { copy, date: (value) => date.format(new Date(value + 'T00:00:00Z')),
+    amount: (value) => money.format(value / 100), method: (value) => copy.methods[value] ?? value };
 }
 
-export function ReceiptShare({ receipt, studentName, phone }) {
+function receiptMessage(receipt, studentName, language) {
+  const { copy, date, amount, method } = receiptFormatting(language);
+  return [`Vision Space · ${copy.title}`, `${copy.student}: ${studentName}`, `${copy.number}: ${receipt._id}`, `${copy.date}: ${date(receipt.date)}`,
+    `${copy.amount}: ${amount(receipt.amountPaise)}`, `${copy.method}: ${method(receipt.method)}`].join('\n');
+}
+
+function receiptSections(receipt, studentName, studentPhone, assignment, balancePaise, language) {
+  const { copy, date, amount, method } = receiptFormatting(language);
+  const term = receipt.membership ?? (assignment?.validFrom <= receipt.date && receipt.date <= assignment?.validUntil ? assignment : null);
+  const currentTerm = term && term.validFrom === assignment?.validFrom && term.validUntil === assignment?.validUntil;
+  const branch = receipt.branch || (currentTerm ? assignment.branch : '');
+  return [
+    { heading: copy.studentInfo, rows: [[copy.student, studentName], ...(studentPhone ? [[copy.phone, studentPhone]] : [])] },
+    { heading: copy.membership, rows: [
+      ...(term ? [[copy.period, date(term.validFrom) + ' – ' + date(term.validUntil)]] : []),
+      ...(branch ? [[copy.branch, branch]] : []),
+      ...(currentTerm && assignment.seat ? [[copy.seat, assignment.seat]] : []),
+      ...(currentTerm && assignment.shift ? [[copy.shift, assignment.shift]] : []),
+      ...(currentTerm && assignment.feePaise != null ? [[copy.fee, amount(assignment.feePaise)]] : []),
+      ...(currentTerm && balancePaise != null ? [[copy.due, amount(balancePaise)]] : []),
+    ] },
+    { heading: copy.payment, rows: [
+      [copy.number, receipt._id], [copy.date, date(receipt.date)], [copy.amount, amount(receipt.amountPaise)],
+      [copy.method, method(receipt.method)], ...(receipt.upiReference ? [[copy.reference, receipt.upiReference]] : []),
+    ] },
+  ];
+}
+
+export function ReceiptShare({ receipt, studentName, studentPhone, phone, assignment, balancePaise, buttonLabel = 'Share receipt on WhatsApp', inline = false }) {
   const [language, setLanguage] = useState('en');
-  return <div className="whatsapp-actions">
-    <label>Receipt language<select value={language} onChange={(event) => setLanguage(event.target.value)}>
-      <option value="en">English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option>
-    </select></label>
-    <a className="portal-secondary" target="_blank" rel="noopener noreferrer"
-      href={whatsappLink(receiptMessage(receipt, studentName, language), phone)}>Share receipt on WhatsApp</a>
-  </div>;
+  const [preview, setPreview] = useState(null);
+  const [failure, setFailure] = useState('');
+  const [busy, setBusy] = useState(false);
+  const dialog = useRef(null);
+  const title = useId();
+
+  useEffect(() => {
+    if (preview) return () => URL.revokeObjectURL(preview.url);
+  }, [preview]);
+
+  async function openReceipt() {
+    setBusy(true);
+    setFailure('');
+    try {
+      const pdf = await createReceiptPdf(receipts[language].title,
+        receiptSections(receipt, studentName, studentPhone, assignment, balancePaise, language));
+      const name = studentName?.trim().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60) || 'student';
+      const file = new File([pdf], `${name}-receipt-${receipt.date}-${String(receipt._id).slice(-8)}.pdf`, { type: 'application/pdf' });
+      setPreview({ file, url: URL.createObjectURL(file), message: receiptMessage(receipt, studentName, language) });
+      dialog.current.showModal();
+    } catch {
+      setFailure('Could not generate the receipt PDF. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sharePdf() {
+    try {
+      await navigator.share({ files: [preview.file], title: receipts[language].title, text: preview.message });
+    } catch (error) {
+      if (error.name !== 'AbortError') setFailure('Download the PDF and attach it in WhatsApp.');
+    }
+  }
+
+  const canSharePdf = Boolean(preview && navigator.canShare?.({ files: [preview.file] }));
+  const shareButton = (
+    <button className="receipt-share-whatsapp" type="button" disabled={busy} onClick={openReceipt}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M20 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+      </svg>
+      <span>{busy ? 'Preparing PDF…' : buttonLabel}</span>
+    </button>
+  );
+  const languageSelect = (
+    <label className="receipt-share-field receipt-share-language">
+      <span>Language</span>
+      <select value={language} onChange={(event) => setLanguage(event.target.value)}>
+        <option value="en">English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option>
+      </select>
+    </label>
+  );
+  return <>
+    {inline ? <>
+      {languageSelect}
+      {shareButton}
+    </> : <div className="whatsapp-actions">
+      {languageSelect}
+      {shareButton}
+    </div>}
+    {failure && !preview && <p className="portal-alert receipt-share-error" role="alert">{failure}</p>}
+    <dialog ref={dialog} className="portal-card student-action-dialog receipt-preview-dialog" aria-labelledby={title}
+      onClose={() => { setPreview(null); setFailure(''); }}>
+      {preview && <>
+        <header className="dialog-heading">
+          <h2 id={title}>Receipt PDF</h2>
+          <DialogClose onClick={() => dialog.current.close()} />
+        </header>
+        <iframe className="receipt-preview-pdf" title="Payment receipt PDF preview" src={preview.url} />
+        {failure && <p className="portal-alert" role="alert">{failure}</p>}
+        <div className="whatsapp-actions">
+          {canSharePdf && <button className="portal-primary" type="button" onClick={sharePdf}>Share PDF</button>}
+          <a className="portal-secondary" href={preview.url} target="_blank" rel="noopener">Open PDF</a>
+          <a className="portal-secondary" href={preview.url} download={preview.file.name}>Download PDF</a>
+          <a className="portal-secondary" target="_blank" rel="noopener noreferrer"
+            href={whatsappLink(preview.message, phone)}>Open WhatsApp</a>
+        </div>
+        {!canSharePdf && <p className="portal-muted">Download the receipt, then attach the PDF in WhatsApp.</p>}
+      </>}
+    </dialog>
+  </>;
 }
 
 export function ManualReminder({ settings, student, today, amountLabel, formatDate }) {

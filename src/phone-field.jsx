@@ -11,7 +11,14 @@ export function PhoneField({ label, name, defaultValue, autoComplete, className,
       defaultValue={normalize(defaultValue) || defaultValue} pattern={mobile ? indianMobilePattern : indianPhonePattern}
       maxLength={nationalDigits ? 10 : undefined} aria-invalid={invalid} aria-describedby={describedBy}
       placeholder={mobile ? '10-digit mobile number' : '10-digit phone number'} title={message}
-      onInput={(event) => event.currentTarget.setCustomValidity('')}
+      onInput={(event) => {
+        const input = event.currentTarget;
+        if (nationalDigits) {
+          const digits = (normalize(input.value) || input.value.replace(/\D/g, '')).slice(0, 10);
+          if (input.value !== digits) input.value = digits;
+        }
+        input.setCustomValidity('');
+      }}
       onPaste={nationalDigits ? (event) => {
         event.preventDefault();
         const input = event.currentTarget;

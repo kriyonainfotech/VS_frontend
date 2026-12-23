@@ -7,6 +7,7 @@
       "destination": "https://visionspace-backend.vercel.app/api/:path*"
     },
     { "source": "/student/login", "destination": "/index.html" },
+    { "source": "/student/register", "destination": "/index.html" },
     { "source": "/staff/login", "destination": "/index.html" },
     { "source": "/superadmin/login", "destination": "/index.html" }
   ]

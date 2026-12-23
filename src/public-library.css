@@ -646,17 +646,263 @@
 .owner-public-site .owner-site-photo { border: 1px solid var(--portal-line); border-radius: var(--vs-radius); padding: 0.85rem; align-content: start; margin-top: 0; }
 .owner-site-photo h4 { font-weight: 700; }
 .owner-site-photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 0.4rem; }
-.owner-enquiry-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 0.75rem; }
-.owner-enquiry-list li {
-  border: 1px solid var(--portal-line);
-  padding: 0.95rem 1.05rem;
-  border-radius: var(--vs-panel-radius);
-  background: var(--portal-paper);
-  box-shadow: var(--vs-shadow);
+/* ── Owner Website Enquiries Table ── */
+.portal section.owner-enquiries:not([hidden]) {
+  display: grid;
+  align-content: start;
+  gap: var(--ui-gap, 0.75rem);
+  min-width: 0;
 }
-.owner-enquiry-list li p { margin-block: 0.65rem; white-space: pre-line; line-height: 1.5; }
-.owner-enquiry-list h3 { margin: 0; }
-.owner-enquiry-details { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin: 0; padding-top: 0.65rem; border-top: 1px solid var(--portal-line); font-size: 0.85rem; }
-.owner-enquiry-details dt { color: var(--portal-muted); font-size: 0.76rem; }
-.owner-enquiry-details dd { margin: 0; font-weight: 600; }
-.owner-enquiry-details a { text-decoration: underline; }
+.portal .owner-enquiries > .workspace-heading.enq-header {
+  margin: 0;
+}
+.enq-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border: 1px solid var(--vs-line);
+  border-radius: calc(var(--ui-action-radius, var(--vs-radius)) + 0.1rem);
+  background: var(--vs-paper);
+}
+.enq-filter-pills button {
+  min-height: 1.95rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--ui-action-radius, var(--vs-radius));
+  background: transparent;
+  color: var(--vs-muted);
+  font-size: 0.84rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.enq-filter-pills button:hover:not([aria-pressed="true"]) {
+  color: var(--vs-charcoal);
+  background: color-mix(in srgb, var(--vs-white) 75%, transparent);
+}
+.enq-filter-pills button[aria-pressed="true"] {
+  background: linear-gradient(135deg, #fdf0cf 0%, #f5cf76 100%);
+  border-color: #e2b44d;
+  color: #3d2a08;
+  box-shadow: 0 1px 2px #76501814;
+}
+
+.enq-table-card {
+  border: 1px solid var(--vs-line);
+  border-radius: var(--vs-panel-radius);
+  background: var(--vs-white);
+  box-shadow: var(--ui-shadow, var(--vs-shadow));
+  overflow: hidden;
+}
+.enq-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+.enq-table thead {
+  background: var(--vs-gold-soft);
+  border-bottom: 1px solid var(--vs-line);
+}
+.portal .enq-table thead th {
+  padding: 0.65rem 0.9rem;
+  text-align: left;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--vs-muted);
+  white-space: nowrap;
+}
+.enq-table tbody tr {
+  border-bottom: 1px solid var(--vs-line);
+  transition: background-color 120ms ease;
+}
+.enq-table tbody tr:last-child {
+  border-bottom: 0;
+}
+.enq-table tbody tr:hover {
+  background: #fcfaf5;
+}
+.enq-table tbody tr.is-new {
+  box-shadow: inset 3px 0 0 var(--vs-gold);
+}
+.portal .enq-table tbody td {
+  padding: 0.75rem 0.9rem;
+  vertical-align: middle;
+}
+
+.enq-person {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 11rem;
+}
+.enq-person > div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.enq-person strong {
+  color: var(--vs-charcoal);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.enq-person small {
+  font-size: 0.76rem;
+  color: var(--vs-muted);
+  white-space: nowrap;
+}
+.enq-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 2.1rem;
+  inline-size: 2.1rem;
+  block-size: 2.1rem;
+  border: 1px solid var(--vs-line);
+  border-radius: 0.6rem;
+  font: 700 0.74rem/1 var(--vs-body);
+}
+.enq-avatar--new {
+  background: linear-gradient(145deg, #fdf0cf, #f6d586);
+  border-color: #e2b44d;
+  color: #4b3309;
+}
+.enq-avatar--contacted {
+  background: #eef6f2;
+  border-color: #c5e2d2;
+  color: #205740;
+}
+
+.enq-cell-message {
+  max-width: 22rem;
+  min-width: 10rem;
+  line-height: 1.45;
+  color: var(--vs-ink);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.enq-contact {
+  display: grid;
+  gap: 0.15rem;
+  white-space: nowrap;
+}
+.enq-contact a {
+  color: var(--vs-charcoal);
+  font-weight: 600;
+  text-decoration: none;
+}
+.enq-contact a:hover {
+  color: #765018;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.enq-contact-email {
+  font-size: 0.79rem;
+  font-weight: 500 !important;
+  color: var(--vs-muted) !important;
+}
+.enq-branch {
+  display: grid;
+  justify-items: start;
+  gap: 0.22rem;
+  white-space: nowrap;
+}
+.enq-branch small {
+  font-size: 0.78rem;
+  color: var(--vs-muted);
+}
+.enq-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border: 1px solid var(--vs-line);
+  border-radius: 999px;
+  background: var(--vs-paper);
+  color: var(--vs-ink);
+  font-size: 0.74rem;
+  font-weight: 650;
+}
+
+.portal .enq-table .enq-col-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.enq-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+.enq-row-actions .portal-primary,
+.enq-row-actions .portal-secondary {
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.8rem;
+}
+.enq-whatsapp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.68rem;
+  border: 1px solid #a9d5bc;
+  border-radius: var(--ui-action-radius, var(--vs-radius));
+  background: #eef8f2;
+  color: #145a32;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.enq-whatsapp-btn:hover {
+  background: #def2e6;
+  border-color: #6ab58b;
+  color: #0e4425;
+}
+.enq-whatsapp-btn:focus-visible {
+  outline: 2px solid #1d7a44;
+  outline-offset: 2px;
+}
+.enq-load-more {
+  justify-self: start;
+}
+
+@media (max-width: 52rem) {
+  .enq-table thead {
+    display: none;
+  }
+  .enq-table tbody tr {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.85rem;
+  }
+  .portal .enq-table tbody td {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+  .enq-table tbody td::before {
+    content: attr(data-label);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--vs-muted);
+  }
+  .enq-cell-message {
+    max-width: none;
+    min-width: 0;
+  }
+  .portal .enq-table .enq-col-actions {
+    text-align: left;
+  }
+  .enq-row-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}

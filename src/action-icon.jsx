@@ -12,6 +12,8 @@ const paths = {
   key: 'M16 3a5 5 0 0 0-4.6 7L4 17.4V21h3.6l1.7-1.7v-2h2v-2l2.7-2.7A5 5 0 1 0 16 3zm1.5 5a.5.5 0 1 1-1 0 .5.5 0 0 1 1 0z',
   search: 'M15.5 15.5 20 20m-2.5-9a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z',
   seat: 'M7 13V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v7M5 13h14v4H5zm2 4v3m10-3v3',
+  print: 'M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7zM17 11h.01',
+  spreadsheet: 'M5 3h10l4 4v14H5zM15 3v4h4M8 11h8v7H8zM12 11v7M8 14.5h8',
 };
 
 export function ActionIcon({ name }) {

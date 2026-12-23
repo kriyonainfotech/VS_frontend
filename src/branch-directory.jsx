@@ -71,18 +71,26 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
     try {
       const values = deleting
         ? { name: action.entry.name }
-        : { ...Object.fromEntries(new FormData(form)), ...(staffAccounts !== null && { staff: selectedStaff }) };
+        : {
+          ...Object.fromEntries(new FormData(form)),
+          ...(editing && { previousName: action.entry.name }),
+          ...(staffAccounts !== null && { staff: selectedStaff }),
+        };
       const path = action.mode === 'create' ? 'owner/branches' : 'owner/branches/' + action.mode;
       const branch = await request(path, values);
+      const previousName = editing ? action.entry.name : undefined;
       if (!deleting && Array.isArray(branch.staff)) {
         const assigned = new Set(branch.staff);
         setStaffAccounts((current) => current && current.map((person) => {
           if (assigned.has(person.email)) return { ...person, branch: branch.name };
-          if (person.branch?.toLowerCase() === branch.name.toLowerCase()) return { ...person, branch: '' };
+          if (person.branch?.toLowerCase() === branch.name.toLowerCase() ||
+              (previousName && person.branch?.toLowerCase() === previousName.toLowerCase())) {
+            return { ...person, branch: '' };
+          }
           return person;
         }));
       }
-      onChange(branch, deleting);
+      onChange(branch, deleting, previousName);
       dialog.current.close();
       setNotice(branch.name + (deleting ? ' deleted.' : editing ? ' updated.' : ' created.'));
     } catch (problem) {
@@ -135,8 +143,8 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
         <DialogClose disabled={saving} onClick={() => dialog.current.close()} /></header>
       <form className="portal-form" onSubmit={submit}>
         {deleting ? <p>Delete <strong>{action.entry.name}</strong> from your branches?</p> : <>
-        <label>Branch name<input name="name" readOnly={editing} defaultValue={action.entry.name} autoFocus={!editing} required maxLength={80} placeholder="e.g. Satellite" /></label>
-        <label>Address (optional)<textarea name="address" autoFocus={editing} defaultValue={action.entry.address} rows={2} maxLength={300} placeholder="Street, area and city" /></label>
+        <label>Branch name<input name="name" defaultValue={action.entry.name} autoFocus required maxLength={80} placeholder="e.g. Satellite" /></label>
+        <label>Address (optional)<textarea name="address" defaultValue={action.entry.address} rows={2} maxLength={300} placeholder="Street, area and city" /></label>
         <div className="branch-contact-fields">
           <label>Contact person (optional)<input name="contactPerson" defaultValue={action.entry.contactPerson} maxLength={80} /></label>
           <PhoneField label="Mobile (optional)" name="phone" defaultValue={action.entry.phone} />

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import logo from './vision-space-logo.png';
 import { PublicLibrary } from './public-library.jsx';
-import { StaffPortal, StudentAdmin, StudentPortal, StudentRegistration } from './student-portal.jsx';
+import { PublicStudentRegistration, StaffPortal, StudentAdmin, StudentPortal, StudentRegistration } from './student-portal.jsx';
 import './workspace-ui.css';
 import './picker-controls.css';
 
@@ -18,15 +18,32 @@ const staffLogin = '/staff/login';
 const path = location.pathname.replace(/\/$/, '');
 const publicPath = path === '' || path === '/index.html';
 const entryParams = new URLSearchParams(location.search);
-const isPublic = publicPath && !entryParams.has('join');
+const isRegistration = path === '/student/register' || ((publicPath || path === studentLogin) && entryParams.has('join'));
+const isPublic = publicPath && !isRegistration;
 const isOwner = path === ownerLogin;
 const isStaff = path === staffLogin;
 const loginPath = isOwner ? ownerLogin : isStaff ? staffLogin : studentLogin;
 const role = isOwner ? 'superadmin' : isStaff ? 'staff' : 'student';
 const authPrefix = isOwner ? 'owner/' : isStaff ? 'staff/' : '';
 
+let firebaseModule;
+let firebasePromise;
+
+function loadFirebase() {
+  if (!firebasePromise) {
+    firebasePromise = import('./firebase.js').then((module) => {
+      firebaseModule = module;
+      return module;
+    }).catch((error) => {
+      firebasePromise = null;
+      throw error;
+    });
+  }
+  return firebasePromise;
+}
+
 const loginHash = isOwner && location.hash === '#fees' ? '#students' : location.hash;
-if (!isPublic && (location.pathname !== loginPath || location.hash !== loginHash)) {
+if (!isPublic && !isRegistration && (location.pathname !== loginPath || location.hash !== loginHash)) {
   history.replaceState(null, '', loginPath + location.search + loginHash);
 }
 
@@ -53,7 +70,6 @@ function App() {
   const studentSignedIn = signedIn && role === 'student';
   const needsRegistration = studentSignedIn && profile?.status === 'unregistered';
   const title = isOwner ? 'Superadmin login' : isStaff ? 'Staff sign-in' : 'Student login';
-  const params = new URLSearchParams(location.search);
 
   function checkSession() {
     setError('');
@@ -70,12 +86,17 @@ function App() {
     return () => { active = false; };
   }, [studentSignedIn, profileRetry]);
 
+  useEffect(() => {
+    if (isOwner || isStaff || signedIn) return;
+    loadFirebase().catch(() => {});
+  }, [signedIn]);
+
   async function signInWithGoogle() {
     setError('');
     setBusy(true);
     try {
-      const { getGoogleIdToken } = await import('./firebase.js');
-      const idToken = await getGoogleIdToken();
+      const module = firebaseModule ?? await loadFirebase();
+      const idToken = await module.getGoogleIdToken();
       setSession(await authRequest(authPrefix + 'firebase', { idToken }));
     } catch (failure) {
       setError(firebaseMessages[failure.code] ??
@@ -145,7 +166,7 @@ function App() {
       <section className="login-panel" aria-labelledby="login-title">
         <div className="login-content">
           <a className="login-back-link" href="/">← Back to Vision Space</a>
-          <h1 id="login-title">{role === 'student' && params.has('join') ? 'Join Vision Space' : title}</h1>
+          <h1 id="login-title">{title}</h1>
           {!session && !error && <p className="login-note" role="status">Checking sign-in…</p>}
           {!session && error && (
             <button type="button" className="login-action" onClick={checkSession}>Retry session check</button>
@@ -213,4 +234,5 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')).render(isPublic ? <PublicLibrary /> : <App />);
+const Entry = isRegistration ? PublicStudentRegistration : isPublic ? PublicLibrary : App;
+createRoot(document.getElementById('root')).render(<Entry />);

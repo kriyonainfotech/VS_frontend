@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { DialogClose } from './dialog-close.jsx';
 import { ActionIcon } from './action-icon.jsx';
 import { MembershipDatePicker } from './membership-date-picker.jsx';
@@ -56,6 +56,7 @@ function seatStatus(occupants, day) {
 
 export function SeatDropdown({ label, name, value, choices, onChange, below = false, disabled = false,
   placeholder, searchable = false, emptyMessage = 'No matching seats' }) {
+  const id = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const trigger = useRef(null);
@@ -75,17 +76,17 @@ export function SeatDropdown({ label, name, value, choices, onChange, below = fa
         close();
       }
     }}>
-    <span id={name + '-picker-label'}>{label}</span>
+    <span id={id + '-label'}>{label}</span>
     <input type="hidden" name={name} value={value} disabled={disabled} />
     <div className="seat-dropdown" data-open={open}>
       <button ref={trigger} className="seat-dropdown-trigger" type="button" aria-expanded={open}
-        aria-controls={open ? name + '-picker-options' : undefined}
-        aria-labelledby={name + '-picker-label ' + name + '-picker-value'}
+        aria-controls={open ? id + '-options' : undefined}
+        aria-labelledby={id + '-label ' + id + '-value'}
         disabled={disabled} onClick={() => { setQuery(''); setOpen((current) => !current); }}>
-        <span id={name + '-picker-value'}>{choices.find((option) => option.value === value)?.label ?? placeholder ?? 'Select ' + label.toLowerCase()}</span>
+        <span id={id + '-value'}>{choices.find((option) => option.value === value)?.label ?? placeholder ?? 'Select ' + label.toLowerCase()}</span>
       </button>
       {open && !disabled && <div className={`seat-dropdown-options${below ? ' seat-dropdown-options--below' : ''}${searchable ? ' seat-dropdown-options--compact' : ''}`}
-        id={name + '-picker-options'} role="group" aria-labelledby={name + '-picker-label'}>
+        id={id + '-options'} role="group" aria-labelledby={id + '-label'}>
         {searchable && <div className="seat-dropdown-search">
           <input type="search" aria-label={`Search ${label.toLowerCase()} options`} placeholder="Find seat or floor"
             value={query} onChange={(event) => setQuery(event.target.value)}
@@ -159,7 +160,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
   const timings = new Map((data?.shiftDefaults ?? shiftDefaults)
     .filter((entry) => sameText(entry.branch, activeBranch)).map((entry) => [entry.shift, entry]));
   const currentSeats = branchSeats.filter((seat) => seat.floor === floor);
-  const setupSeats = setup && !setup.moving ? (data?.seats ?? []).filter((seat) =>
+  const setupSeats = setup ? (data?.seats ?? []).filter((seat) =>
     sameText(seat.branch, setup.branch.trim()) && sameText(seat.floor, setup.floor.trim())) : [];
   const setupLayout = seatRows(setupSeats);
   const usedRows = new Set(setupLayout.rows.map(([seat]) => seat.row));
@@ -225,12 +226,11 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
     selectSeat(freeSeats[(index + 1) % freeSeats.length].key);
   }
 
-  function openSeatSetup(moving = null) {
+  function openSeatSetup() {
     setFailure('');
-    const position = moving && seatMapPosition(moving);
     setSetup({
-      branch: activeBranch, floor, row: moving ? position?.row ?? 'A' : null, column: position?.column ?? 1,
-      type: 'fixed', count: 4, seatsPerRow: 4, label: '', labelPrefix: null, firstNumber: null, moving,
+      branch: activeBranch, floor, row: null, column: 1,
+      type: 'fixed', count: 4, seatsPerRow: 4, label: '', labelPrefix: null, firstNumber: null,
     });
     setupDialog.current.showModal();
   }
@@ -269,11 +269,6 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
       return;
     }
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    if (setup.moving) {
-      const result = await save(() => request('owner/seats/' + setup.moving._id + '/position', values), 'Seat position updated.');
-      if (result) setupDialog.current.close();
-      return;
-    }
     if (values.seat?.trim()) delete values.count;
     if (Number(values.count) > Number(values.seatsPerRow) && !(data.seatLayoutVersion >= 2)) {
       setFailure('Restart the backend to create seats across multiple rows.');
@@ -456,8 +451,6 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
               <h3>{selectedSeat.seat}</h3></div>
             <div className="booking-selection-actions">
               <span>{selectedSeat.type} · {statusLabel[seats.find(({ key }) => key === selected)?.status]}</span>
-              {selectedSeat._id && <button className="portal-secondary" type="button" aria-haspopup="dialog"
-                onClick={() => openSeatSetup(selectedSeat)} disabled={working}><ActionIcon name="edit" />Move position</button>}
               {selectedSeat._id && <button className="portal-secondary booking-delete-seat" type="button"
                 title={`Delete seat ${selectedSeat.seat}`} aria-label={`Delete seat ${selectedSeat.seat}`} aria-haspopup="dialog"
                 onClick={() => openSeatDeletion(selectedSeat)} disabled={working}><ActionIcon name="delete" /></button>}
@@ -527,56 +520,50 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
       <dialog ref={setupDialog} className="portal-card student-action-dialog" aria-labelledby="seat-setup-title"
         onClose={() => setSetup(null)} onCancel={(event) => { if (working) event.preventDefault(); }}>
         <header className="dialog-heading">
-          <h2 id="seat-setup-title">{setup?.moving ? `Move seat ${setup.moving.seat}` : 'Add seats'}</h2>
+          <h2 id="seat-setup-title">Add seats</h2>
           <DialogClose disabled={working} onClick={() => { setFailure(''); setupDialog.current.close(); }} />
         </header>
-        <p className="portal-muted">{setup?.moving
-          ? `${setup.moving.branch} · ${setup.moving.floor}`
-          : 'Choose where the seats go on the map, then set their labels.'}</p>
+        <p className="portal-muted">Choose where the seats go on the map, then set their labels.</p>
         {failure && setup && <p className="portal-alert" role="alert">{failure}</p>}
         {setup && <form className="portal-form portal-admin-form booking-seat-setup" onSubmit={saveSeatSetup}>
-          {!setup.moving && <>
-            <label>Branch<input name="branch" list="seat-branch-options" value={setup.branch} maxLength={80} required
-              onChange={(event) => setSetup((current) => ({ ...current, branch: event.target.value, row: null, labelPrefix: null, firstNumber: null }))} /></label>
-            <datalist id="seat-branch-options">{branches.map((name) => <option key={name} value={name} />)}</datalist>
-            <label>Floor<input name="floor" list="seat-floor-options" value={setup.floor} maxLength={80} required
-              onChange={(event) => setSetup((current) => ({ ...current, floor: event.target.value, row: null, labelPrefix: null, firstNumber: null }))} /></label>
-            <datalist id="seat-floor-options">{floors.map((name) => <option key={name} value={name} />)}</datalist>
-          </>}
+          <label>Branch<input name="branch" list="seat-branch-options" value={setup.branch} maxLength={80} required
+            onChange={(event) => setSetup((current) => ({ ...current, branch: event.target.value, row: null, labelPrefix: null, firstNumber: null }))} /></label>
+          <datalist id="seat-branch-options">{branches.map((name) => <option key={name} value={name} />)}</datalist>
+          <label>Floor<input name="floor" list="seat-floor-options" value={setup.floor} maxLength={80} required
+            onChange={(event) => setSetup((current) => ({ ...current, floor: event.target.value, row: null, labelPrefix: null, firstNumber: null }))} /></label>
+          <datalist id="seat-floor-options">{floors.map((name) => <option key={name} value={name} />)}</datalist>
           <label>Map row
             <select name="row" value={setupRow} disabled={working}
               onChange={(event) => setSetup((current) => ({ ...current, row: event.target.value }))}>
               {rowChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
-          <label>{setup.moving ? 'Map column' : 'Starting map column'}<input name="column" type="number" min="1" max="24"
+          <label>Starting map column<input name="column" type="number" min="1" max="24"
             step="1" value={setup.column} required onChange={(event) => setSetup((current) => ({ ...current, column: event.target.value }))} /></label>
-          {!setup.moving && <>
-            <label>Number of seats<input name="count" type="number" min="1" max={availableRows * Math.min(setupRowWidth, availableColumns)}
-              step="1" value={setup.count} required onChange={(event) => setSetup((current) => ({ ...current, count: event.target.value }))} /></label>
-            {setupCount > 1 && <label>Seats per row<input name="seatsPerRow" type="number" min="1" max={availableColumns}
-              step="1" value={setup.seatsPerRow} required
-              onChange={(event) => setSetup((current) => ({ ...current, seatsPerRow: event.target.value }))} /></label>}
-            <SeatDropdown label="Seat type" name="type" value={setup.type} choices={seatTypes}
-              onChange={(type) => setSetup((current) => ({ ...current, type }))} />
-            {Number(setup.count) === 1 && <label>Custom seat label (optional)<input name="seat" value={setup.label} maxLength={80}
-              onChange={(event) => setSetup((current) => ({ ...current, label: event.target.value }))} /></label>}
-            {!(Number(setup.count) === 1 && setup.label.trim()) && <>
-              <label>Seat label prefix<input name="labelPrefix" value={labelPrefix} pattern="[A-Za-z]" maxLength={1} required
-                onChange={(event) => setSetup((current) => ({ ...current, labelPrefix: event.target.value.toUpperCase(), firstNumber: null }))} /></label>
-              <label>First seat number<input name="firstNumber" type="number" min="1" max={1000 - Number(setup.count || 1)}
-                step="1" value={firstNumber} required onChange={(event) => setSetup((current) => ({ ...current, firstNumber: event.target.value }))} /></label>
-            </>}
-            {setupCount > 0 && Number(firstNumber) > 0 && labelPrefix &&
-              <p className="booking-seat-preview" aria-live="polite">
-                <strong>Labels</strong> {setupCount === 1 && setup.label.trim() ? setup.label.trim() : `${labelPrefix}-${firstNumber}`}
-                {setupCount > 1 && ` to ${labelPrefix}-${Number(firstNumber) + setupCount - 1}`}
-                {setupRows > 1 && ` across ${setupRows} rows`}
-              </p>}
+          <label>Number of seats<input name="count" type="number" min="1" max={availableRows * Math.min(setupRowWidth, availableColumns)}
+            step="1" value={setup.count} required onChange={(event) => setSetup((current) => ({ ...current, count: event.target.value }))} /></label>
+          {setupCount > 1 && <label>Seats per row<input name="seatsPerRow" type="number" min="1" max={availableColumns}
+            step="1" value={setup.seatsPerRow} required
+            onChange={(event) => setSetup((current) => ({ ...current, seatsPerRow: event.target.value }))} /></label>}
+          <SeatDropdown label="Seat type" name="type" value={setup.type} choices={seatTypes}
+            onChange={(type) => setSetup((current) => ({ ...current, type }))} />
+          {Number(setup.count) === 1 && <label>Custom seat label (optional)<input name="seat" value={setup.label} maxLength={80}
+            onChange={(event) => setSetup((current) => ({ ...current, label: event.target.value }))} /></label>}
+          {!(Number(setup.count) === 1 && setup.label.trim()) && <>
+            <label>Seat label prefix<input name="labelPrefix" value={labelPrefix} pattern="[A-Za-z]" maxLength={1} required
+              onChange={(event) => setSetup((current) => ({ ...current, labelPrefix: event.target.value.toUpperCase(), firstNumber: null }))} /></label>
+            <label>First seat number<input name="firstNumber" type="number" min="1" max={1000 - Number(setup.count || 1)}
+              step="1" value={firstNumber} required onChange={(event) => setSetup((current) => ({ ...current, firstNumber: event.target.value }))} /></label>
           </>}
+          {setupCount > 0 && Number(firstNumber) > 0 && labelPrefix &&
+            <p className="booking-seat-preview" aria-live="polite">
+              <strong>Labels</strong> {setupCount === 1 && setup.label.trim() ? setup.label.trim() : `${labelPrefix}-${firstNumber}`}
+              {setupCount > 1 && ` to ${labelPrefix}-${Number(firstNumber) + setupCount - 1}`}
+              {setupRows > 1 && ` across ${setupRows} rows`}
+            </p>}
           <div className="booking-seat-setup-actions">
             <button className="portal-primary" disabled={working}>
-              {working ? 'Saving…' : setup.moving ? 'Save position' : Number(setup.count) === 1 ? 'Create seat' : 'Create seats'}
+              {working ? 'Saving…' : Number(setup.count) === 1 ? 'Create seat' : 'Create seats'}
             </button>
           </div>
         </form>}

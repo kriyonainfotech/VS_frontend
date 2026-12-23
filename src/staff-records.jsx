@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DialogClose } from './dialog-close.jsx';
 import { ActionIcon } from './action-icon.jsx';
 import { MembershipDatePicker } from './membership-date-picker.jsx';
+import { PaymentAccountField } from './payment-account-field.jsx';
 
 export function StaffRecords({ section, options, request, refresh, amountLabel }) {
   const student = section === 'students';
@@ -105,7 +106,7 @@ export function StaffRecords({ section, options, request, refresh, amountLabel }
       </h2>
         <DialogClose disabled={busy} onClick={() => dialog.current.close()} /></header>
       <form className="portal-form" onSubmit={submit}>
-        {mode === 'payment' ? <StaffPaymentFields record={editor.record} today={options.today} amountLabel={amountLabel} />
+        {mode === 'payment' ? <StaffPaymentFields record={editor.record} today={options.today} amountLabel={amountLabel} accounts={options.accounts} />
           : mode === 'delete' ? <p>Delete <strong>{editor.record.name ?? editor.record.seat}</strong> from {options.branch}?</p>
           : student ? <>
             <label>Student name<input name="name" defaultValue={editor.record.name} maxLength={80} required /></label>
@@ -125,7 +126,7 @@ export function StaffRecords({ section, options, request, refresh, amountLabel }
   </section>;
 }
 
-function StaffPaymentFields({ record, today, amountLabel }) {
+function StaffPaymentFields({ record, today, amountLabel, accounts }) {
   const { balancePaise, receivedPaise } = record.feeCollection;
   const balance = balancePaise === null ? undefined : (balancePaise / 100).toFixed(2);
   return <>
@@ -135,9 +136,7 @@ function StaffPaymentFields({ record, today, amountLabel }) {
     <label>Amount (INR)<input name="amount" type="number" min="0.01" max={balance ?? '9999999.99'}
       step="0.01" defaultValue={balance} required /></label>
     <MembershipDatePicker label="Received date" name="date" defaultValue={today} today={today} max={today} required />
-    <label>Payment method<select name="method" defaultValue="Cash">
-      <option>Cash</option><option>UPI</option><option>Other</option>
-    </select></label>
+    <PaymentAccountField accounts={accounts} />
     {balance === undefined && <label className="staff-payment-settlement">
       <input name="settlesMembership" type="checkbox" value="yes" defaultChecked />Mark membership paid
     </label>}
