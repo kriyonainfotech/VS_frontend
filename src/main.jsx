@@ -12,6 +12,8 @@ const firebaseMessages = {
   'auth/popup-closed-by-user': 'The Google sign-in window closed. Try again to sign in.',
   'auth/unauthorized-domain': 'This domain is not authorized in Firebase.',
 };
+const redirectFlagKey = 'vs_google_redirect';
+const redirectFailedKey = 'vs_google_redirect_failed';
 const studentLogin = '/student/login';
 const ownerLogin = '/superadmin/login';
 const staffLogin = '/staff/login';
@@ -88,7 +90,31 @@ function App() {
 
   useEffect(() => {
     if (isOwner || isStaff || signedIn) return;
-    loadFirebase().catch(() => {});
+    let active = true;
+    loadFirebase().then(async (module) => {
+      const pendingRedirect = sessionStorage.getItem(redirectFlagKey) === '1';
+      if (!pendingRedirect) return;
+      sessionStorage.removeItem(redirectFlagKey);
+      if (active) setBusy(true);
+      try {
+        const idToken = await module.consumeGoogleRedirect();
+        if (!active) return;
+        if (!idToken) {
+          sessionStorage.setItem(redirectFailedKey, '1');
+          setError('Google sign-in redirect could not complete. Allow pop-ups or third-party cookies for this site and try again.');
+          return;
+        }
+        sessionStorage.removeItem(redirectFailedKey);
+        setSession(await authRequest(authPrefix + 'firebase', { idToken }));
+      } catch (failure) {
+        if (!active) return;
+        setError(firebaseMessages[failure.code] ??
+          (failure.code?.startsWith('auth/') ? 'Google sign-in could not be completed.' : failure.message));
+      } finally {
+        if (active) setBusy(false);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
   }, [signedIn]);
 
   async function signInWithGoogle() {
@@ -97,8 +123,22 @@ function App() {
     try {
       const module = firebaseModule ?? await loadFirebase();
       const idToken = await module.getGoogleIdToken();
+      sessionStorage.removeItem(redirectFailedKey);
       setSession(await authRequest(authPrefix + 'firebase', { idToken }));
     } catch (failure) {
+      if (failure.code === 'auth/popup-blocked' && sessionStorage.getItem(redirectFailedKey) !== '1') {
+        try {
+          const module = firebaseModule ?? await loadFirebase();
+          sessionStorage.setItem(redirectFlagKey, '1');
+          await module.startGoogleRedirect();
+          return;
+        } catch (redirectFailure) {
+          sessionStorage.removeItem(redirectFlagKey);
+          setError(firebaseMessages[redirectFailure.code] ??
+            (redirectFailure.code?.startsWith('auth/') ? 'Google sign-in could not be completed.' : redirectFailure.message));
+          return;
+        }
+      }
       setError(firebaseMessages[failure.code] ??
         (failure.code?.startsWith('auth/') ? 'Google sign-in could not be completed.' : failure.message));
     } finally {

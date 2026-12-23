@@ -1,6 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
-  browserPopupRedirectResolver, GoogleAuthProvider, inMemoryPersistence, initializeAuth, signInWithPopup, signOut,
+  browserPopupRedirectResolver, browserSessionPersistence, getRedirectResult,
+  GoogleAuthProvider, initializeAuth, signInWithPopup, signInWithRedirect, signOut,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 
 const app = initializeApp({
@@ -10,16 +11,29 @@ const app = initializeApp({
   appId: '1:988115156191:web:a41e7aa3b4a41888d0bd6a',
 });
 const auth = initializeAuth(app, {
-  persistence: inMemoryPersistence,
+  persistence: browserSessionPersistence,
   popupRedirectResolver: browserPopupRedirectResolver,
 });
 
-export async function getGoogleIdToken() {
-  const { user } = await signInWithPopup(auth, new GoogleAuthProvider());
+async function readIdToken(user) {
   try {
     return await user.getIdToken();
   } finally {
     await signOut(auth);
   }
+}
+
+export async function getGoogleIdToken() {
+  const { user } = await signInWithPopup(auth, new GoogleAuthProvider());
+  return readIdToken(user);
+}
+
+export function startGoogleRedirect() {
+  return signInWithRedirect(auth, new GoogleAuthProvider());
+}
+
+export async function consumeGoogleRedirect() {
+  const result = await getRedirectResult(auth);
+  return result?.user ? readIdToken(result.user) : null;
 }
 
