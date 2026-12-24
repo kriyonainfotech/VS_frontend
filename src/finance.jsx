@@ -6,6 +6,7 @@ import { BranchFilter } from './branch-filter.jsx';
 import { MembershipDatePicker } from './membership-date-picker.jsx';
 import { downloadFinanceWorkbook } from './finance-export.js';
 import { PaymentAccountField } from './payment-account-field.jsx';
+import { RevenueBreakdown, RevenueComparisonChart } from './revenue.jsx';
 import './finance.css';
 
 const periods = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']];
@@ -16,6 +17,15 @@ const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numer
 const scopeOf = (entry) => entry.branch ? 'branch:' + entry.branch.toLowerCase()
   : entry.type === 'expense' ? 'shared' : 'unassigned';
 const branchOf = (entry) => entry.branch || (entry.type === 'expense' ? 'Shared' : 'Unassigned');
+
+const accountOwner = (entry) => entry.accountOwner || 'Superadmin';
+const accountLabel = (entry) => (entry.accountName ?? entry.method) + ' · ' + accountOwner(entry);
+
+function accountBreakdown(entries) {
+  const labels = new Map(entries.map((entry) => [entry.accountId, accountLabel(entry)]));
+  return [...summarize(entries, (entry) => entry.accountId)]
+    .map(([id, amount]) => [labels.get(id), amount]);
+}
 
 function summarize(entries, key) {
   const groups = new Map();
@@ -71,11 +81,12 @@ function Breakdown({ title, rows, amountLabel, kind }) {
   </section>;
 }
 
-function ExpenseDialog({ dialog, expense, data, today, initialBranch, request, onChange }) {
+function ExpenseDialog({ dialog, expense, data, today, initialBranch, request, onChange, initialRemoving }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  const [removing, setRemoving] = useState(false);
+  const [removing, setRemoving] = useState(initialRemoving);
   const branches = [...new Set([...data.activeBranches, ...(expense?.branch ? [expense.branch] : [])])].sort();
+  const [expenseBranch, setExpenseBranch] = useState(expense?.branch ?? initialBranch);
   const date = expense?.date ?? (data.end < today ? data.end : today);
   const [id] = useState(() => expense?._id ?? crypto.randomUUID());
 
@@ -105,7 +116,7 @@ function ExpenseDialog({ dialog, expense, data, today, initialBranch, request, o
       <DialogClose disabled={busy} onClick={() => dialog.current.close()} />
     </div>
     {failure && <p className="portal-alert" role="alert">{failure}</p>}
-    {removing ? <p>Remove this expense from the ledger and profit totals?</p> : <>
+    {removing ? <p>Remove {expense.title} ({(expense.amountPaise / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}) from the ledger and profit totals?</p> : <>
       <div className="finance-form-grid">
         <label>Amount (INR)<input name="amount" type="number" min="0.01" max="9999999.99" step="0.01"
           defaultValue={expense ? (expense.amountPaise / 100).toFixed(2) : ''} required /></label>
@@ -115,13 +126,13 @@ function ExpenseDialog({ dialog, expense, data, today, initialBranch, request, o
           {[...new Set([...data.categories, ...(expense ? [expense.category] : [])])].map((category) =>
             <option key={category}>{category}</option>)}
         </select></label>
-        <PaymentAccountField accounts={data.accounts}
-          defaultAccount={expense?.accountId ?? 'default:' + (expense?.method ?? 'Cash')}
-          savedAccount={expense?.accountName ?? expense?.method} />
-        <label>Branch<select name="branch" defaultValue={expense?.branch ?? initialBranch}>
-          <option value="">Shared across branches</option>
+        <label>Branch Admin<select name="branch" value={expenseBranch} onChange={(event) => setExpenseBranch(event.target.value)}>
+          {data.allowShared && <option value="">Shared across branch admins</option>}
           {branches.map((branch) => <option key={branch}>{branch}</option>)}
         </select></label>
+        <PaymentAccountField key={expenseBranch} accounts={data.accounts.filter((account) => account.branch === expenseBranch)}
+          defaultAccount={expenseBranch === expense?.branch ? expense.accountId : undefined}
+          savedAccount={expenseBranch === expense?.branch ? expense.accountName : undefined} />
       </div>
       <label>Description (optional)<input name="description" maxLength={250} defaultValue={expense?.description ?? ''} /></label>
     </>}
@@ -178,7 +189,7 @@ function TransactionLedger({ entries, mode = 'collection', amountLabel, formatDa
   const title = expensesOnly ? 'Expense entries' : 'Collection entries';
   const term = search.trim().toLowerCase();
   const visible = !term ? entries : entries.filter((entry) =>
-    [entry.title, entry.category, entry.branch, entry.method, entry.accountName]
+    [entry.title, entry.category, entry.branch, entry.method, entry.accountName, accountOwner(entry)]
       .some((value) => (value ?? '').toLowerCase().includes(term)));
   const matching = new Set(visible);
   const searching = visible.length !== entries.length;
@@ -193,7 +204,7 @@ function TransactionLedger({ entries, mode = 'collection', amountLabel, formatDa
       <label>Search {expensesOnly ? 'expenses' : 'collections'}
         <span className="workspace-search">
           <ActionIcon name="search" />
-          <input type="search" placeholder={expensesOnly ? 'Description, category, branch or mode' : 'Student, branch or mode'}
+          <input type="search" placeholder={expensesOnly ? 'Description, category, branch admin or mode' : 'Student, branch admin or mode'}
             value={search} onChange={(event) => setSearch(event.target.value)} />
         </span>
       </label>
@@ -201,14 +212,14 @@ function TransactionLedger({ entries, mode = 'collection', amountLabel, formatDa
     {searching && !visible.length && <p className="portal-muted finance-print-hidden">No matching entries.</p>}
     {entries.length ? <div className={visible.length ? 'portal-table-scroll' : 'portal-table-scroll finance-print-only'}
       tabIndex={0} role="region" aria-label={title}><table>
-      <thead><tr><th scope="col">Date</th><th scope="col">{expensesOnly ? 'Expense' : 'Student'}</th><th scope="col">Branch</th>
+      <thead><tr><th scope="col">Date</th><th scope="col">{expensesOnly ? 'Expense' : 'Student'}</th><th scope="col">Branch Admin</th>
         <th scope="col">Payment account</th><th scope="col">Amount</th><th scope="col" className="finance-print-hidden">Action</th></tr></thead>
       <tbody>{entries.map((entry) => <tr key={entry.type + entry._id} className={matching.has(entry) ? undefined : 'finance-print-only'}>
         <td>{formatDate(entry.date)}</td>
         <td><strong>{entry.title}</strong><small>{entry.category}</small></td>
         <td>{branchOf(entry)}{entry.branchInferred && <small>Inferred</small>}</td>
         <td>{entry.accountName ?? entry.method}
-          {entry.accountName && entry.accountName !== entry.method && <small>{entry.method}</small>}
+          <small>{accountOwner(entry)}{entry.accountName && entry.accountName !== entry.method && ' · ' + entry.method}</small>
         </td>
         <td className="finance-amount" data-kind={entry.type}>
           {amountLabel(entry.amountPaise)}
@@ -216,11 +227,14 @@ function TransactionLedger({ entries, mode = 'collection', amountLabel, formatDa
         <td className="finance-print-hidden">
           {entry.type === 'expense' && <button type="button" className="portal-secondary portal-icon-button"
             title={'Edit expense ' + entry.title} aria-label={'Edit expense ' + entry.title} onClick={() => onEdit(entry)}><ActionIcon name="edit" /></button>}
-          {entry.canVoid && <button type="button" className="portal-secondary ui-danger"
-            aria-label={'Void payment for ' + entry.title} onClick={() => onEdit(entry)}><ActionIcon name="delete" />Void payment</button>}
+          {entry.type === 'expense' && <button type="button" className="portal-secondary portal-icon-button ui-danger"
+            title={'Delete expense ' + entry.title} aria-label={'Delete expense ' + entry.title}
+            onClick={() => onEdit(entry, true)}><ActionIcon name="delete" /></button>}
+          {entry.canVoid && <button type="button" className="portal-secondary portal-icon-button ui-danger"
+            title="Void payment" aria-label={'Void payment for ' + entry.title} onClick={() => onEdit(entry)}><ActionIcon name="delete" /></button>}
         </td>
       </tr>)}</tbody>
-    </table></div> : <p className="portal-muted">No {expensesOnly ? 'expenses' : 'collections'} for this period and branch.</p>}
+    </table></div> : <p className="portal-muted">No {expensesOnly ? 'expenses' : 'collections'} for this period and branch admin.</p>}
   </section>;
 }
 
@@ -256,13 +270,13 @@ function CategoryEditor({ request, onSaved, onCancel }) {
   </section>;
 }
 
-function FinanceAccounts({ request, amountLabel, onChanged }) {
+function FinanceAccounts({ request, amountLabel, onChanged, branch, superadmin }) {
   const [data, setData] = useState(null);
   const [revision, setRevision] = useState(0);
   const [failure, setFailure] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(undefined);
   const [deleting, setDeleting] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
   const editor = useRef(null);
@@ -279,10 +293,7 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
   }, [request, revision]);
 
   useEffect(() => {
-    if (editing) {
-      editor.current.scrollIntoView({ block: 'nearest' });
-      editor.current.querySelector('input')?.focus({ preventScroll: true });
-    }
+    if (editing !== undefined) editor.current.showModal();
   }, [editing]);
 
   useEffect(() => {
@@ -304,9 +315,9 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
       } else {
         await request('owner/finance/accounts', values);
       }
-      form.reset();
+      editor.current.close();
       setMessage(editing ? 'Account updated.' : 'Account created.');
-      setEditing(null);
+      if (!editing) setShowArchived(false);
       setRevision((value) => value + 1);
       onChanged();
     } catch (error) {
@@ -324,7 +335,6 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
       await request('owner/finance/accounts/update', { id: account.id, version: account.version, action });
       if (action === 'archive') {
         deleteDialog.current.close();
-        if (editing?.id === account.id) setEditing(null);
       }
       setMessage(action === 'archive' ? 'Account removed from payment choices.' : 'Account restored.');
       setRevision((value) => value + 1);
@@ -336,12 +346,14 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
     }
   }
 
-  const activeAccounts = data?.accounts.filter((account) => !account.archived) ?? [];
-  const archivedAccounts = data?.accounts.filter((account) => account.archived) ?? [];
+  const scopedAccounts = data?.accounts.filter((account) => superadmin ? !account.branch :
+    !branch || account.branch.toLowerCase() === branch.toLowerCase()) ?? [];
+  const activeAccounts = scopedAccounts.filter((account) => !account.archived);
+  const archivedAccounts = scopedAccounts.filter((account) => account.archived);
   const visible = showArchived ? archivedAccounts : activeAccounts;
 
   return <>
-    {failure && !deleting && <div className="finance-actions">
+    {failure && !deleting && editing === undefined && <div className="finance-actions">
       <p className="portal-alert" role="alert">{failure}</p>
       <button type="button" className="portal-secondary" onClick={() => {
         setFailure('');
@@ -350,25 +362,28 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
     </div>}
     {message && <p className="portal-message" role="status">{message}</p>}
     {!data && !failure && <p className="portal-muted" role="status">Loading accounts…</p>}
-    {data && <div className="finance-accounts-layout">
-      <section className="portal-card finance-ledger">
+    {data && <>
+      <section className="finance-accounts" aria-labelledby="finance-balances-title">
         <div className="finance-section-heading">
-          <h2>{showArchived ? 'Archived accounts' : 'Account balances'}</h2>
-          {(showArchived || archivedAccounts.length > 0) && <button type="button" className="portal-secondary"
-            onClick={() => setShowArchived(!showArchived)}>{showArchived ? 'Active accounts' : 'Archived accounts'}</button>}
+          <h2 id="finance-balances-title">{showArchived ? 'Archived accounts' : 'Account balances'}</h2>
+          <div className="finance-actions finance-print-hidden">
+            {(showArchived || archivedAccounts.length > 0) && <button type="button" className="portal-secondary"
+              onClick={() => setShowArchived(!showArchived)}>{showArchived ? 'Active accounts' : 'Archived accounts'}</button>}
+            <button type="button" className="portal-primary" disabled={busy}
+              onClick={() => { setFailure(''); setEditing(null); }}>
+              <ActionIcon name="add" />Create account
+            </button>
+          </div>
         </div>
-        <p className="portal-muted">Balances include recorded collections and expenses across all branches.</p>
-        {visible.length ? <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Account balances">
-          <table>
-            <thead><tr><th scope="col">Account</th><th scope="col">Opening</th><th scope="col">Received</th>
-              <th scope="col">Spent</th><th scope="col">Current balance</th><th scope="col" className="finance-print-hidden">Actions</th></tr></thead>
-            <tbody>{visible.map((account) => <tr key={account.id}>
-              <th scope="row">{account.name}{account.method !== account.name && <small>{account.method}</small>}</th>
-              <td>{amountLabel(account.openingPaise)}</td>
-              <td>{amountLabel(account.receivedPaise)}</td>
-              <td>{amountLabel(account.spentPaise)}</td>
-              <td><strong>{amountLabel(account.balancePaise)}</strong></td>
-              <td className="finance-print-hidden"><div className="finance-account-actions">
+        <p className="portal-muted">{branch || (superadmin ? 'Superadmin' : 'All accounts')}</p>
+        {visible.length ? <div className="finance-accounts-layout">
+          {visible.map((account) => <article key={account.id} className="portal-card finance-account-card">
+            <header>
+              <div>
+                <h3>{account.name}</h3>
+                <small>{account.branch || 'Superadmin'} · {account.method}</small>
+              </div>
+              <div className="finance-account-actions finance-print-hidden">
                 {account.archived ? <button type="button" className="portal-secondary" disabled={busy}
                   onClick={() => changeStatus(account, 'restore')}>Restore</button> : <>
                   <button type="button" className="portal-secondary portal-icon-button" disabled={busy}
@@ -378,15 +393,35 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
                     aria-label={`Delete ${account.name}`} title={`Delete ${account.name}`}
                     onClick={() => { setFailure(''); setDeleting(account); }}><ActionIcon name="delete" /></button>
                 </>}
-              </div></td>
-            </tr>)}</tbody>
-          </table>
+              </div>
+            </header>
+            <dl>
+              <div className="finance-account-balance" data-negative={account.balancePaise < 0}>
+                <dt>Current balance</dt><dd>{amountLabel(account.balancePaise)}</dd>
+              </div>
+              <div><dt>Opening</dt><dd>{amountLabel(account.openingPaise)}</dd></div>
+              <div><dt>Received</dt><dd>{amountLabel(account.receivedPaise)}</dd></div>
+              <div><dt>Spent</dt><dd>{amountLabel(account.spentPaise)}</dd></div>
+            </dl>
+          </article>)}
         </div> : <p className="portal-muted">{showArchived ? 'No archived accounts.' : 'No active accounts.'}</p>}
       </section>
-      <section ref={editor} className="portal-card finance-account-create finance-print-hidden" aria-labelledby="finance-new-account-title">
-        <h2 id="finance-new-account-title">{editing ? 'Edit account' : 'Create account'}</h2>
-        <form key={editing?.id ?? 'new'} className="portal-form" onSubmit={save}>
+      <dialog ref={editor} className="portal-card student-action-dialog finance-account-create finance-print-hidden"
+        aria-labelledby="finance-new-account-title" onClose={() => { setEditing(undefined); setFailure(''); }}
+        onCancel={(event) => { if (busy) event.preventDefault(); }}>
+        {editing !== undefined && <form className="portal-form" onSubmit={save}>
+          <header className="dialog-heading">
+            <h2 id="finance-new-account-title">{editing ? 'Edit account' : 'Create account'}</h2>
+            <DialogClose disabled={busy} onClick={() => editor.current.close()} />
+          </header>
+          {failure && <p className="portal-alert" role="alert">{failure}</p>}
           <label>Account name<input name="name" maxLength={70} defaultValue={editing?.name} required /></label>
+          {data.branches?.length > 0 && <label>Account owner
+            <select name="branch" disabled={editing?.builtIn} defaultValue={editing?.branch ?? branch}>
+              <option value="">Superadmin</option>
+              {data.branches.map((branch) => <option key={branch}>{branch}</option>)}
+            </select>
+          </label>}
           {editing?.builtIn ? <label>Payment method<input value={editing.method} readOnly /></label> :
           <label>Payment method<select name="method" defaultValue={editing?.method ?? ''} required>
             <option value="" disabled>Select method</option>
@@ -398,11 +433,11 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
             <button className="portal-primary" disabled={busy}><ActionIcon name={editing ? 'edit' : 'add'} />
               {editing ? 'Save changes' : 'Create account'}
             </button>
-            {editing && <button type="button" className="portal-secondary" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>}
+            <button type="button" className="portal-secondary" disabled={busy} onClick={() => editor.current.close()}>Cancel</button>
           </div>
-        </form>
-      </section>
-    </div>}
+        </form>}
+      </dialog>
+    </>}
     <dialog ref={deleteDialog} className="portal-card student-action-dialog finance-print-hidden"
       aria-labelledby="finance-account-delete-title" onClose={() => setDeleting(null)}
       onCancel={(event) => { if (busy) event.preventDefault(); }}>
@@ -423,13 +458,142 @@ function FinanceAccounts({ request, amountLabel, onChanged }) {
   </>;
 }
 
-export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPaymentVoided,
+function FinanceTransfers({ request, amountLabel, formatDate }) {
+  const [data, setData] = useState(null);
+  const [owner, setOwner] = useState('');
+  const [sourceId, setSourceId] = useState('');
+  const [branch, setBranch] = useState('');
+  const [destinationId, setDestinationId] = useState('');
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [message, setMessage] = useState('');
+  const pending = useRef(null);
+  const endpoint = 'owner/finance/transfers';
+
+  useEffect(() => {
+    let active = true;
+    request(endpoint).then((result) => {
+      if (active) setData(result);
+    }).catch((error) => {
+      if (active) setFailure(error.message);
+    });
+    return () => { active = false; };
+  }, [request]);
+
+  const sourceBranch = owner === 'superadmin' ? '' : owner.slice('branch:'.length);
+  const sources = owner ? data.accounts.filter((account) => account.branch === sourceBranch) : [];
+  const destinations = branch ? data.accounts.filter((account) => account.branch === branch && account.id !== sourceId) : [];
+  const source = sources.find((account) => account.id === sourceId);
+  const destination = destinations.find((account) => account.id === destinationId);
+  const overBalance = source && Math.round(Number(amount) * 100) > source.balancePaise;
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !source || !destination || overBalance) return;
+    setBusy(true);
+    setFailure('');
+    setMessage('');
+    const previous = pending.current;
+    const retry = previous && previous.sourceId === sourceId && previous.destinationId === destinationId &&
+      previous.branch === branch && previous.amount === amount;
+    pending.current = { id: retry ? previous.id : crypto.randomUUID(), sourceId, sourceBranch, branch, destinationId, amount };
+    try {
+      await request(endpoint, pending.current);
+      pending.current = null;
+      setAmount('');
+      setMessage('Transfer recorded.');
+      setData(await request(endpoint));
+    } catch (error) {
+      setFailure(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    {failure && <p className="portal-alert" role="alert">{failure}</p>}
+    {message && <p className="portal-message" role="status">{message}</p>}
+    {!data && !failure && <p className="portal-muted" role="status">Loading accounts…</p>}
+    {data && <>
+      <form className="portal-card portal-form finance-transfer-form finance-print-hidden" onSubmit={submit}>
+        <div className="finance-transfer-accounts">
+          <fieldset disabled={busy}>
+            <legend>From</legend>
+            <label>Account owner
+              <select required value={owner} onChange={(event) => { setOwner(event.target.value); setSourceId(''); }}>
+                <option value="">Select owner</option>
+                <option value="superadmin">Superadmin</option>
+                {data.branches.map((name) => <option value={'branch:' + name} key={name}>{name}</option>)}
+              </select>
+            </label>
+            <label>Source account
+              <select required disabled={!sources.length} value={sourceId} onChange={(event) => {
+                setSourceId(event.target.value);
+                if (event.target.value === destinationId) setDestinationId('');
+              }}>
+                <option value="">Select account</option>
+                {sources.map((account) => <option value={account.id} key={account.id}>{account.name} · {account.method}</option>)}
+              </select>
+            </label>
+            {source && <p>Available balance <strong>{amountLabel(source.balancePaise)}</strong></p>}
+            {owner && !sources.length && <p className="portal-muted">No active accounts for this owner.</p>}
+          </fieldset>
+          <fieldset disabled={busy}>
+            <legend>To</legend>
+            <label>Branch
+              <select required value={branch} onChange={(event) => { setBranch(event.target.value); setDestinationId(''); }}>
+                <option value="">Select branch</option>
+                {data.branches.map((name) => <option key={name}>{name}</option>)}
+              </select>
+            </label>
+            <label>Destination account
+              <select required disabled={!branch || !destinations.length} value={destinationId}
+                onChange={(event) => setDestinationId(event.target.value)}>
+                <option value="">Select account</option>
+                {destinations.map((account) => <option value={account.id} key={account.id}>{account.name} · {account.method}</option>)}
+              </select>
+            </label>
+            {destination && <p>Current balance <strong>{amountLabel(destination.balancePaise)}</strong></p>}
+            {branch && !destinations.length && <p className="portal-muted">No other active accounts in this branch.</p>}
+          </fieldset>
+        </div>
+        <div className="finance-actions">
+          <label>Amount (INR)
+            <input type="number" required min="0.01" step="0.01" max="9999999.99" disabled={busy}
+              value={amount} onChange={(event) => setAmount(event.target.value)} />
+          </label>
+          <button className="portal-primary" disabled={busy || !source || !destination || !amount || overBalance}>
+            {busy ? 'Recording…' : 'Record transfer'}
+          </button>
+        </div>
+        {overBalance && <p className="portal-alert" role="alert">Amount exceeds the available balance.</p>}
+      </form>
+      <section className="portal-card finance-ledger">
+        <h2>Transfer entries</h2>
+        {data.transfers.length ? <div className="portal-table-scroll">
+          <table>
+            <thead><tr><th>Date</th><th>Source account</th><th>Branch</th><th>Destination account</th><th>Amount</th></tr></thead>
+            <tbody>{data.transfers.map((entry) => <tr key={entry._id}>
+              <td>{formatDate(entry.date)}</td><td>{entry.sourceName}<small>{entry.sourceBranch || 'Superadmin'}</small></td><td>{entry.branch}</td>
+              <td>{entry.destinationName}</td><td><strong>{amountLabel(entry.amountPaise)}</strong></td>
+            </tr>)}</tbody>
+          </table>
+        </div> : <p className="portal-muted">No transfers yet.</p>}
+      </section>
+    </>}
+  </>;
+}
+
+export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPaymentVoided, isOwner,
   branch, branches, onBranchChange, branchFilterTarget }) {
   const [view, setView] = useState('collection');
   const showAccounts = view === 'accounts';
+  const showTransfers = isOwner && view === 'transfer';
   const showExpenses = view === 'expenses';
+  const showProfit = view === 'profit';
   const kind = showExpenses ? 'expense' : 'income';
-  const reportLabel = showExpenses ? 'Expenses' : 'Collection';
+  const reportLabel = showProfit ? 'Profit' : showExpenses ? 'Expenses' : 'Collection';
   const specialScope = showExpenses ? 'shared' : 'unassigned';
   const [period, setPeriod] = useState('monthly');
   const [anchor, setAnchor] = useState(today);
@@ -438,27 +602,29 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
   const [loaded, setLoaded] = useState(null);
   const [message, setMessage] = useState('');
   const [editing, setEditing] = useState(undefined);
+  const [removingExpense, setRemovingExpense] = useState(false);
   const [addingCategory, setAddingCategory] = useState(false);
   const voidingPayment = editing?.type === 'income';
   const dialog = useRef(null);
   const endpoint = 'owner/finance?' + new URLSearchParams({ period, anchor });
   const current = loaded?.endpoint === endpoint && loaded.revision === revision ? loaded : null;
   const data = current?.data;
-  const activeScope = branch ? 'branch:' + branch.toLowerCase() : extraScope === specialScope ? extraScope : 'all';
+  const activeScope = showAccounts && !branch && extraScope === 'superadmin' ? extraScope
+    : branch ? 'branch:' + branch.toLowerCase() : extraScope === specialScope ? extraScope : 'all';
   const selectableBranch = data?.activeBranches.find((name) => 'branch:' + name.toLowerCase() === activeScope) ?? '';
   const branchFilters = new Map([
-    ['all', 'All branches'],
+    ['all', showAccounts ? 'All accounts' : 'All branch admins'],
     ...[...branches, ...(data?.branches ?? []), branch].filter(Boolean).map((name) => ['branch:' + name.toLowerCase(), name]),
-    [specialScope, showExpenses ? 'Shared expenses' : 'Unassigned income'],
+    showAccounts ? ['superadmin', 'Superadmin'] : [specialScope, showExpenses ? 'Shared expenses' : 'Unassigned income'],
   ]);
 
   function changeScope(scope) {
-    setExtraScope(scope === 'shared' || scope === 'unassigned' ? scope : '');
+    setExtraScope(scope.startsWith('branch:') || scope === 'all' ? '' : scope);
     onBranchChange(scope.startsWith('branch:') ? branchFilters.get(scope) : '');
   }
 
   useEffect(() => {
-    if (showAccounts) return;
+    if (showAccounts || showTransfers) return;
     let active = true;
     request(endpoint).then((data) => {
       if (active) setLoaded({ endpoint, revision, data });
@@ -466,16 +632,38 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
       if (active) setLoaded({ endpoint, revision, error: error.message });
     });
     return () => { active = false; };
-  }, [endpoint, revision, request, showAccounts]);
+  }, [endpoint, revision, request, showAccounts, showTransfers]);
 
   useEffect(() => {
     if (editing !== undefined && !dialog.current.open) dialog.current.showModal();
   }, [editing]);
 
-  const entries = data?.entries.filter((entry) =>
-    entry.type === kind && (activeScope === 'all' || scopeOf(entry) === activeScope)) ?? [];
+  const scopedAllEntries = data?.entries.filter((entry) => activeScope === 'all' || scopeOf(entry) === activeScope) ?? [];
+  const incomeEntries = scopedAllEntries.filter((entry) => entry.type === 'income');
+  const expenseEntries = scopedAllEntries.filter((entry) => entry.type === 'expense');
+  const totalCollection = incomeEntries.reduce((sum, entry) => sum + entry.amountPaise, 0);
+  const totalExpenses = expenseEntries.reduce((sum, entry) => sum + entry.amountPaise, 0);
+  const netProfit = totalCollection - totalExpenses;
+  const profitMargin = totalCollection > 0 ? Math.round((netProfit / totalCollection) * 100) : 0;
+  const incomeByDay = summarize(incomeEntries, ({ date }) => date);
+  const expenseByDay = summarize(expenseEntries, ({ date }) => date);
+  const profitCountByDay = new Map();
+  for (const entry of scopedAllEntries) {
+    profitCountByDay.set(entry.date, (profitCountByDay.get(entry.date) ?? 0) + 1);
+  }
+  const profitDays = [...new Set([...incomeByDay.keys(), ...expenseByDay.keys()])]
+    .sort((a, b) => b.localeCompare(a));
+  const profitIncomeBreakdown = (branch ? accountBreakdown(incomeEntries)
+    : [...summarize(incomeEntries, (entry) => entry.branch || 'Unassigned')])
+    .sort((a, b) => b[1] - a[1]);
+  const profitExpenseBreakdown = [...summarize(expenseEntries, (entry) => entry.category || 'Other')]
+    .sort((a, b) => b[1] - a[1]);
+
+  const entries = showProfit
+    ? scopedAllEntries
+    : data?.entries.filter((entry) => entry.type === kind && (activeScope === 'all' || scopeOf(entry) === activeScope)) ?? [];
   const total = entries.reduce((sum, entry) => sum + entry.amountPaise, 0);
-  const breakdown = [...summarize(entries, (entry) => showExpenses ? entry.category : entry.accountName ?? entry.method)]
+  const breakdown = (showExpenses ? [...summarize(entries, (entry) => entry.category)] : accountBreakdown(entries))
     .sort((a, b) => b[1] - a[1]);
   const dayTotals = summarize(entries, ({ date }) => date);
   const dateRange = data && (period === 'monthly' ? monthName.format(timestamp(data.start))
@@ -485,6 +673,31 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
     [branchFilters.get(key) ?? key, amount]).sort((a, b) => a[0].localeCompare(b[0])) : [];
 
   function exportExcel() {
+    if (showProfit) {
+      const summary = [
+        ['Vision Space Profit Report', dateRange, branchLabel],
+        ['Total Collection (INR)', totalCollection / 100],
+        ['Total Expenses (INR)', totalExpenses / 100],
+        ['Net Profit (INR)', netProfit / 100],
+        ['Margin (%)', profitMargin],
+        [],
+        ['Date', 'Collection (INR)', 'Expenses (INR)', 'Profit (INR)', 'Entries'],
+        ...profitDays.map((date) => {
+          const inc = incomeByDay.get(date) ?? 0;
+          const exp = expenseByDay.get(date) ?? 0;
+          return [date, inc / 100, exp / 100, (inc - exp) / 100, profitCountByDay.get(date) ?? 0];
+        }),
+      ];
+      const transactions = [
+        ['Date', 'Type', 'Name or description', 'Category', 'Branch Admin', 'Payment account', 'Amount (INR)'],
+        ...scopedAllEntries.map((entry) => [
+          entry.date, entry.type, entry.title, entry.category,
+          branchOf(entry), accountLabel(entry), entry.amountPaise / 100,
+        ]),
+      ];
+      downloadFinanceWorkbook('vision-space-profit-' + data.start + '-' + data.end, summary, transactions);
+      return;
+    }
     const amountHeading = reportLabel + ' (INR)';
     const breakdownHeading = showExpenses ? 'Expense category' : 'Payment account';
     const dayRows = [...dayTotals]
@@ -495,27 +708,33 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
       ['Vision Space ' + reportLabel, dateRange, branchLabel],
       ['Total ' + amountHeading, total / 100], [],
       ['Date', amountHeading], ...dayRows, [],
-      ...(branchRows.length ? [['Branch', amountHeading], ...branchRows, []] : []),
+      ...(branchRows.length ? [['Branch Admin', amountHeading], ...branchRows, []] : []),
       [breakdownHeading, 'Amount (INR)'], ...breakdown.map(([label, amount]) => [label, amount / 100]),
     ];
-    const transactions = [['Date', 'Type', 'Name or description', 'Category', 'Branch', 'Payment account', 'Payment mode', 'Amount (INR)', 'Branch inferred'],
-      ...entries.map((entry) => [entry.date, entry.type, entry.title, entry.category, branchOf(entry), entry.accountName ?? entry.method, entry.method,
+    const transactions = [['Date', 'Type', 'Name or description', 'Category', 'Branch Admin', 'Payment account', 'Payment mode', 'Amount (INR)', 'Branch admin inferred'],
+      ...entries.map((entry) => [entry.date, entry.type, entry.title, entry.category, branchOf(entry), accountLabel(entry), entry.method,
         entry.amountPaise / 100, entry.branchInferred ? 'Yes' : ''])];
     downloadFinanceWorkbook('vision-space-' + view + '-' + data.start + '-' + data.end, summary, transactions);
   }
 
   const viewTabs = <div className="finance-views" role="group" aria-label="Finance view">
-    {[['collection', 'Collection'], ['expenses', 'Expenses'], ['accounts', 'Accounts']].map(([id, label]) =>
+    {[['collection', 'Collection'], ['expenses', 'Expenses'], ['accounts', 'Accounts'], ['profit', 'Profit'],
+      ...(isOwner ? [['transfer', 'Transfer']] : [])].map(([id, label]) =>
       <button key={id} type="button" aria-pressed={view === id} onClick={() => {
         setAddingCategory(false);
         setView(id);
       }}>{label}</button>)}
   </div>;
 
-  if (showAccounts) return <section className="finance-workspace" aria-labelledby="finance-title">
-    <header className="finance-header workspace-heading"><h1 id="finance-title">Accounts</h1></header>
+  if (showAccounts || showTransfers) return <section className="finance-workspace" aria-labelledby="finance-title">
+    {showAccounts && branchFilterTarget && createPortal(
+      <BranchFilter value={activeScope} onChange={changeScope} options={[...branchFilters]} />, branchFilterTarget,
+    )}
+    <header className="finance-header workspace-heading"><h1 id="finance-title">{showTransfers ? 'Transfer' : 'Accounts'}</h1></header>
     <div className="finance-controls finance-print-hidden">{viewTabs}</div>
-    <FinanceAccounts request={request} amountLabel={amountLabel} onChanged={() => setRevision((value) => value + 1)} />
+    {showTransfers ? <FinanceTransfers request={request} amountLabel={amountLabel} formatDate={formatDate} />
+      : <FinanceAccounts request={request} amountLabel={amountLabel} branch={branch} superadmin={activeScope === 'superadmin'}
+        onChanged={() => setRevision((value) => value + 1)} />}
   </section>;
 
   return <section className="finance-workspace" aria-labelledby="finance-title">
@@ -523,7 +742,7 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
       <BranchFilter value={activeScope} onChange={changeScope} options={[...branchFilters]} />, branchFilterTarget,
     )}
     <header className="finance-header workspace-heading">
-      <div><h1 id="finance-title">{reportLabel}</h1><p className="portal-muted">{dateRange ?? (showExpenses ? 'Expenses' : 'Membership collections')} · {branchLabel}</p></div>
+      <div><h1 id="finance-title">{reportLabel}</h1><p className="portal-muted">{dateRange ?? (showProfit ? 'Collection minus expenses' : showExpenses ? 'Expenses' : 'Membership collections')} · {branchLabel}</p></div>
       <div className="finance-actions finance-print-hidden">
         <button type="button" className="portal-secondary portal-icon-button" disabled={!data}
           title="Export Excel" aria-label="Export Excel" onClick={exportExcel}>
@@ -564,7 +783,81 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
       <p className="portal-alert" role="alert">{current.error}</p>
       <button className="portal-secondary" onClick={() => setRevision((value) => value + 1)}>Retry</button>
     </div>}
-    {data && <>
+    {data && (showProfit ? <>
+      <dl className="rev-summary">
+        <div className="portal-card rev-stat rev-stat--income">
+          <dt>Total collection</dt>
+          <dd>{amountLabel(totalCollection)}</dd>
+          <small>{incomeEntries.length} {incomeEntries.length === 1 ? 'payment' : 'payments'}</small>
+        </div>
+        <div className="portal-card rev-stat rev-stat--expense">
+          <dt>Total expenses</dt>
+          <dd>{amountLabel(totalExpenses)}</dd>
+          <small>{expenseEntries.length} {expenseEntries.length === 1 ? 'expense' : 'expenses'}</small>
+        </div>
+        <div className={`portal-card rev-stat rev-stat--net ${netProfit < 0 ? 'is-loss' : ''}`}>
+          <dt>{netProfit < 0 ? 'Net loss' : 'Net profit'}</dt>
+          <dd>{amountLabel(netProfit)}</dd>
+          <small>Collection − Expenses{totalCollection > 0 ? ` · ${profitMargin}% margin` : ''}</small>
+        </div>
+      </dl>
+
+      <RevenueComparisonChart start={data.start} end={data.end}
+        incomeByDay={incomeByDay} expenseByDay={expenseByDay} amountLabel={amountLabel} />
+
+      <div className="rev-breakdowns">
+        <RevenueBreakdown kind="income"
+          title={branch ? 'Collection by payment account' : 'Collection by branch admin'}
+          rows={profitIncomeBreakdown} emptyText="No collection recorded in this period." amountLabel={amountLabel} />
+        <RevenueBreakdown kind="expense"
+          title="Expenses by category"
+          rows={profitExpenseBreakdown} emptyText="No expenses recorded in this period." amountLabel={amountLabel} />
+      </div>
+
+      <section className="portal-card rev-table-card" aria-labelledby="finance-profit-daily-title">
+        <div className="rev-table-head">
+          <h2 id="finance-profit-daily-title">Daily profit breakdown</h2>
+        </div>
+        {profitDays.length ? (
+          <div className="portal-table-scroll">
+            <table className="rev-table">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col" className="rev-num">Collection</th>
+                  <th scope="col" className="rev-num">Expenses</th>
+                  <th scope="col" className="rev-num">Profit</th>
+                  <th scope="col" className="rev-num">Entries</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profitDays.map((date) => {
+                  const inc = incomeByDay.get(date) ?? 0;
+                  const exp = expenseByDay.get(date) ?? 0;
+                  const net = inc - exp;
+                  return <tr key={date}>
+                    <th scope="row">{formatDate(date)}</th>
+                    <td className="rev-num rev-income">{amountLabel(inc)}</td>
+                    <td className="rev-num rev-expense">{amountLabel(exp)}</td>
+                    <td className={`rev-num rev-net ${net < 0 ? 'is-loss' : ''}`}>{amountLabel(net)}</td>
+                    <td className="rev-num">{profitCountByDay.get(date) ?? 0}</td>
+                  </tr>;
+                })}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">Total</th>
+                  <td className="rev-num rev-income">{amountLabel(totalCollection)}</td>
+                  <td className="rev-num rev-expense">{amountLabel(totalExpenses)}</td>
+                  <td className={`rev-num rev-net ${netProfit < 0 ? 'is-loss' : ''}`}>{amountLabel(netProfit)}</td>
+                  <td className="rev-num">{scopedAllEntries.length}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        ) : <p className="portal-muted rev-empty">No transactions recorded for this period.</p>}
+      </section>
+    </> : <>
       <div className="finance-expense-summary">
         <dl className="portal-card finance-expense-total" data-kind={kind}>
           <div className="finance-total"><dt>Total {reportLabel.toLowerCase()}</dt><dd>{amountLabel(total)}</dd></div>
@@ -575,19 +868,22 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
       <FinanceChart start={data.start} end={data.end} totals={dayTotals} total={total}
         amountLabel={amountLabel} kind={kind} label={reportLabel} />
       {branchTotals.length > 0 && <section className="portal-card finance-ledger finance-print-only">
-        <h2>Branch {reportLabel.toLowerCase()} summary</h2>
+        <h2>Branch Admin {reportLabel.toLowerCase()} summary</h2>
         <div className="portal-table-scroll"><table>
-          <thead><tr><th scope="col">Branch</th><th scope="col">{reportLabel}</th></tr></thead>
+          <thead><tr><th scope="col">Branch Admin</th><th scope="col">{reportLabel}</th></tr></thead>
           <tbody>{branchTotals.map(([label, amount]) => <tr key={label}><th scope="row">{label}</th>
             <td>{amountLabel(amount)}</td></tr>)}</tbody>
         </table></div>
       </section>}
       <TransactionLedger key={view} entries={entries} mode={view} amountLabel={amountLabel}
-        formatDate={formatDate} onEdit={setEditing} />
-    </>}
+        formatDate={formatDate} onEdit={(entry, removing = false) => {
+          setRemovingExpense(removing);
+          setEditing(entry);
+        }} />
+    </>)}
     <dialog ref={dialog} className="portal-card student-action-dialog finance-print-hidden"
       aria-labelledby={voidingPayment ? 'payment-void-title' : 'expense-dialog-title'}
-      onClose={() => setEditing(undefined)}>
+      onClose={() => { setEditing(undefined); setRemovingExpense(false); }}>
       {voidingPayment && <PaymentVoidDialog key={editing._id} dialog={dialog} payment={editing}
         request={request} amountLabel={amountLabel} formatDate={formatDate} onVoided={(result) => {
           onPaymentVoided(result);
@@ -595,7 +891,8 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
           setRevision((value) => value + 1);
         }} />}
       {editing !== undefined && !voidingPayment && data && <ExpenseDialog key={editing?._id ?? 'new'} dialog={dialog} expense={editing}
-        data={data} today={today} initialBranch={selectableBranch} request={request} onChange={(notice) => {
+        initialRemoving={removingExpense}
+        data={data} today={today} initialBranch={selectableBranch || (isOwner ? '' : data.activeBranches[0])} request={request} onChange={(notice) => {
           setMessage(notice);
           setView('expenses');
           setRevision((value) => value + 1);

@@ -1,4 +1,4 @@
-import { ReceiptShare } from './whatsapp.jsx';
+import { ReceiptShare, whatsappLink, whatsappMobile } from './whatsapp.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { DialogClose } from './dialog-close.jsx';
 import { MembershipDatePicker } from './membership-date-picker';
@@ -20,7 +20,7 @@ function RequestHeading({ item, amountLabel, formatDate }) {
       <span className="portal-status" data-active={item.status === 'paid'}>{statusLabels[item.status]}</span>
     </div>
     {booking && <p className="portal-muted">
-      {booking.branch}{booking.floor && ` · ${booking.floor}`} · Seat {booking.seat} · {booking.shift}
+      {booking.branch} · Seat {booking.seat} · {booking.shift}
       {booking.validFrom && booking.validUntil && <> · {formatDate(booking.validFrom)} to {formatDate(booking.validUntil)}</>}
     </p>}
   </>;
@@ -82,13 +82,13 @@ function paidDateFromReceipts(receipts, feePaise) {
 }
 
 export function OwnerPaymentRequests({ studentId, studentName, request, today, amountLabel, formatDate, recordReceipt, updateStudent,
-  membershipPayment, membershipPaid, assignment, studentPhone, QrLink }) {
+  membershipPayment, membershipPaid, assignment, studentPhone, QrLink, initialStatus = '', statusOnly = false, onClose }) {
   const [data, setData] = useState(null);
   const [failure, setFailure] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [panel, setPanel] = useState('');
+  const [panel, setPanel] = useState(initialStatus);
   const [previewId, setPreviewId] = useState(null);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const statusButton = useRef(null);
@@ -100,8 +100,7 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
   const review = requests.find(({ _id, status }) => _id === panel && status === 'review');
   const preview = requests.find(({ _id, upiUrl }) => _id === previewId && upiUrl);
   const payee = preview ? new URL(preview.upiUrl).searchParams.get('pa') : '';
-  const mobile = (data?.phone || studentPhone || '').replace(/[\s()+-]/g, '').replace(/^91(?=\d{10}$)/, '');
-  const whatsappNumber = /^\d{10}$/.test(mobile) ? '91' + mobile : '';
+  const mobile = whatsappMobile(data?.phone) || whatsappMobile(studentPhone);
   const studentUrl = data?.studentUrl;
   const shareableUrl = studentUrl && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(studentUrl).hostname);
   const shareText = preview && `Your Vision Space library fee payment request is for ${amountLabel(preview.amountPaise)}.${
@@ -148,7 +147,10 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
           ? [receipt, ...(current?.receipts ?? []).filter(({ _id }) => _id !== receipt._id)]
           : current?.receipts ?? [],
       }));
-      if (path !== endpoint) setPanel('');
+      if (path !== endpoint) {
+        setPanel('');
+        if (statusOnly && success) onClose?.(success);
+      }
       setMessage(success);
       return { paymentRequest, student };
     } catch (error) {
@@ -190,11 +192,16 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
   function closeStatusConfirmation() {
     setFailure('');
     setPanel('');
+    if (statusOnly) onClose?.();
   }
 
   const confirmingExistingPayment = membershipPayment?.covered || balancePaise === 0;
   const vacatedWithPayment = assignment?.state === 'vacated' && confirmingExistingPayment;
   const alreadyReceivedError = 'This membership fee has already been received.';
+
+  useEffect(() => {
+    if (initialStatus) setPanel(initialStatus);
+  }, [initialStatus]);
 
   function openStatusConfirmation(next) {
     setStatusMenuOpen(false);
@@ -217,6 +224,7 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
 
   return (
     <section className="owner-payment-panel" aria-label="Membership payment">
+      {!statusOnly && <>
         <div className="portal-table-scroll owner-payment-summary" tabIndex={0} role="region" aria-label="Membership fee summary">
           <table className="owner-payment-table">
             <thead><tr><th scope="col">Membership fee</th><th scope="col">Received</th>
@@ -305,7 +313,7 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
           </span>
           <span className="owner-receipt-summary-text">
             <strong>Share a receipt</strong>
-            <small>{shareableReceipts.length} {shareableReceipts.length === 1 ? 'receipt' : 'receipts'} · Send PDF on WhatsApp{whatsappNumber ? ` (+91 ${mobile})` : ''}</small>
+            <small>{shareableReceipts.length} {shareableReceipts.length === 1 ? 'receipt' : 'receipts'} · Send PDF on WhatsApp{mobile ? ` (+91 ${mobile})` : ''}</small>
           </span>
           <span className="owner-receipt-chevron" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -322,11 +330,14 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
               </option>)}
             </select>
           </label>
-          <ReceiptShare receipt={shareReceipt} studentName={studentName} studentPhone={data?.phone ?? studentPhone}
-            phone={whatsappNumber} assignment={assignment} balancePaise={balancePaise}
+          <ReceiptShare receipt={shareReceipt} studentName={studentName} studentPhone={mobile}
+            phone={mobile} assignment={assignment} balancePaise={balancePaise}
+            studentMeta={data?.studentDetails} branchDetails={data?.branchDetails}
+            totalFeePaise={membershipPayment?.feePaise} paidTotalPaise={membershipPayment?.receivedPaise}
             buttonLabel="Share on WhatsApp" inline />
         </div>
       </details>}
+      </>}
       <dialog ref={qrDialog} className="portal-card student-action-dialog owner-payment-qr-panel" aria-labelledby="owner-payment-qr-title"
         onCancel={(event) => { event.preventDefault(); if (!busy) toggle('qr'); }}>
         {qrOpen && <>
@@ -340,8 +351,8 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
               <QrLink key={preview._id} url={preview.upiUrl} label="Student payment QR" preview downloadName="vision-space-payment-qr.gif" />
               <div className="owner-payment-qr-share">
                 <a className="portal-primary" target="_blank" rel="noopener noreferrer"
-                  href={'https://wa.me/' + whatsappNumber + '?text=' + encodeURIComponent(shareText)}>Share on WhatsApp</a>
-                <p className="portal-muted">{whatsappNumber ? `Student mobile +91 ${mobile}` : 'Choose the student’s chat in WhatsApp.'}</p>
+                  href={whatsappLink(shareText, mobile)}>Share on WhatsApp</a>
+                <p className="portal-muted">{mobile ? `Student mobile +91 ${mobile}` : 'Choose the student’s chat in WhatsApp.'}</p>
                 {!shareableUrl && <p className="portal-muted">Download the QR and attach it in WhatsApp.</p>}
               </div>
             </div>}
@@ -405,7 +416,9 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
           const values = Object.fromEntries(new FormData(event.currentTarget));
           const result = await save(studentEndpoint + '/payment', { ...values, settlesMembership: 'yes' }, '');
           if (!result) return;
-          setMessage(result.student?.membershipPaid ? 'Membership paid. Receipt created.' : 'Payment recorded. A balance remains due.');
+          const paidMessage = result.student?.membershipPaid ? 'Membership paid. Receipt created.' : 'Payment recorded. A balance remains due.';
+          setMessage(paidMessage);
+          if (statusOnly) onClose?.(paidMessage);
         }}>
           {panel === 'pending' ? <p className="portal-muted">Digital ID will be locked until payment is confirmed again. The receipt stays on record.</p> :
             confirmingExistingPayment ? <>

@@ -9,15 +9,16 @@ import { BranchFilter } from './branch-filter.jsx';
 import { PhoneField } from './phone-field.jsx';
 import { EnquiryInbox, PublicLibrarySettings } from './owner-public-library.jsx';
 import { FinanceWorkspace } from './finance.jsx';
-import { RevenueWorkspace } from './revenue.jsx';
-import { ManualReminder, ReceiptShare, WhatsAppSettings } from './whatsapp.jsx';
+import { ManualReminder, ReceiptShare, WhatsAppSettings, receiptMeta, whatsappLink } from './whatsapp.jsx';
+import { createPaymentQrPdf, createReceiptPdf } from './receipt-pdf.js';
 import { parseStudentImport } from './student-import.js';
-import { useEffect, useId, useState, useRef } from 'react';
+import { Fragment, useEffect, useId, useState, useRef } from 'react';
 import logo from './vision-space-logo.png';
 import registrationHall from './reading-hall-editorial.webp';
 import { DialogClose } from './dialog-close.jsx';
 import { ActionIcon } from './action-icon.jsx';
 import { SeatBooking, SeatDropdown } from './seat-booking.jsx';
+import { formatShiftRange, shiftColorKey, shiftDisplayName, sortShifts } from './shift-colors.js';
 import { MembershipDatePicker } from './membership-date-picker.jsx';
 import { pickerPopover, usePickerInput, usePickerPopup } from './picker-controls.js';
 import { OwnerPaymentRequests, StudentPaymentRequests } from './payment-requests.jsx';
@@ -347,16 +348,16 @@ async function photoData(file, maxDimension = 768) {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    for (const quality of [0.8, 0.6, 0.45]) {
+    for (const quality of [0.8, 0.6, 0.45, 0.35]) {
       const photo = canvas.toDataURL('image/jpeg', quality);
       if (photo.length <= maxPhotoDataLength) return photo;
     }
-    return canvas.toDataURL('image/jpeg', 0.35);
   } catch {
     throw new Error('Could not read the photo. Choose another JPG, JPEG or PNG.');
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+  throw new Error('Choose a smaller photo. The compressed image must be at most 512 KB.');
 }
 
 function RegistrationPhoto({ settings }) {
@@ -364,6 +365,139 @@ function RegistrationPhoto({ settings }) {
     <small>JPG, JPEG or PNG{settings?.photo === 'optional' ? ' · Optional' : ''}</small>
     <input name="photo" type="file" accept={photoFileTypes} required={settings?.photo !== 'optional'} />
   </label>;
+}
+
+const registrationFieldTypes = [
+  ['text', 'Short text'],
+  ['textarea', 'Long text'],
+  ['number', 'Number'],
+  ['email', 'Email'],
+  ['tel', 'Phone'],
+  ['date', 'Date'],
+  ['select', 'Dropdown'],
+  ['radio', 'Radio buttons'],
+  ['checkbox', 'Checkbox / Multi-select'],
+];
+
+const registrationOptionTypes = new Set(['select', 'radio', 'checkbox']);
+
+const coreRegistrationFields = [
+  { id: 'name', label: 'Full name', type: 'text', placeholder: '', required: true, enabled: true, options: [], system: true, locked: true },
+  { id: 'age', label: 'Age', type: 'number', placeholder: '', required: true, enabled: true, options: [], system: true, locked: false },
+  { id: 'email', label: 'Email', type: 'email', placeholder: '', required: true, enabled: true, options: [], system: true, locked: true },
+  { id: 'phone', label: 'Mobile number', type: 'tel', placeholder: '', required: true, enabled: true, options: [], system: true, locked: false },
+  { id: 'address', label: 'Address', type: 'textarea', placeholder: '', required: true, enabled: true, options: [], system: true, locked: false },
+  { id: 'emergencyContact', label: 'Emergency contact number', type: 'tel', placeholder: '', required: true, enabled: true, options: [], system: true, locked: false },
+  { id: 'branch', label: 'Preferred branch admin', type: 'select', placeholder: 'Any branch admin', required: false, enabled: true, options: [], system: true, locked: false },
+  { id: 'photo', label: 'Student photo', type: 'file', placeholder: '', required: false, enabled: true, options: [], system: true, locked: false },
+  { id: 'aadhaarPhoto', label: 'Aadhaar card', type: 'file', placeholder: '', required: false, enabled: true, options: [], system: true, locked: false },
+  { id: 'panPhoto', label: 'PAN card', type: 'file', placeholder: '', required: false, enabled: true, options: [], system: true, locked: false },
+];
+const coreRegistrationIds = new Set(coreRegistrationFields.map((field) => field.id));
+const registrationFieldTypeLabels = {
+  text: 'Short text',
+  textarea: 'Long text',
+  number: 'Number',
+  email: 'Email',
+  tel: 'Phone',
+  date: 'Date',
+  select: 'Dropdown',
+  radio: 'Radio buttons',
+  checkbox: 'Checkbox / Multi-select',
+  file: 'Photo upload',
+};
+
+function resolvedRegistrationFields(settings) {
+  const saved = settings?.customFields;
+  if (Array.isArray(saved) && saved.some((field) => coreRegistrationIds.has(field?.id))) {
+    const present = new Set(saved.map((field) => field.id));
+    const missingCore = coreRegistrationFields.filter((field) => !present.has(field.id));
+    return [...missingCore, ...saved];
+  }
+  const photoMode = settings?.photo ?? 'optional';
+  const hydratedCore = coreRegistrationFields.map((field) => field.id === 'photo'
+    ? { ...field, enabled: photoMode !== 'hidden', required: photoMode === 'required' }
+    : { ...field });
+  return [...hydratedCore, ...(Array.isArray(saved) ? saved : [])];
+}
+
+function collectCustomFieldAnswers(formData, settings) {
+  const fields = resolvedRegistrationFields(settings).filter((field) => !field.system && !coreRegistrationIds.has(field.id) && field.enabled !== false);
+  const answers = {};
+  for (const field of fields) {
+    const key = 'custom:' + field.id;
+    const hasOptions = Array.isArray(field.options) && field.options.length > 0;
+    if (field.type === 'checkbox') {
+      answers[field.id] = hasOptions ? formData.getAll(key).map(String) : formData.get(key) === 'on';
+    } else {
+      answers[field.id] = String(formData.get(key) ?? '');
+    }
+  }
+  return answers;
+}
+
+function formatCustomFieldValue(value) {
+  if (Array.isArray(value)) return value.join(', ');
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function DynamicRegistrationFields({ settings, wideClassName = '' }) {
+  const fields = resolvedRegistrationFields(settings).filter((field) => !field.system && !coreRegistrationIds.has(field.id) && field.enabled !== false);
+  if (!fields.length) return null;
+  return fields.map((field) => {
+    const name = 'custom:' + field.id;
+    const hasOptions = Array.isArray(field.options) && field.options.length > 0;
+    const isWide = wideClassName && (field.type === 'textarea' || field.type === 'radio' || field.type === 'checkbox' || wideClassName === 'public-registration-wide');
+    const wrapperClass = isWide && wideClassName ? wideClassName : undefined;
+    if (field.type === 'textarea') {
+      return <label key={field.id} className={wrapperClass}><span>{field.label}{!field.required && <small> (optional)</small>}</span>
+        <textarea name={name} rows={2} maxLength={1000} placeholder={field.placeholder || undefined} required={field.required} />
+      </label>;
+    }
+    if (field.type === 'select') {
+      return <label key={field.id} className={wrapperClass}><span>{field.label}{!field.required && <small> (optional)</small>}</span>
+        <select name={name} defaultValue="" required={field.required}>
+          <option value="">{field.placeholder || 'Select an option'}</option>
+          {field.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+        </select>
+      </label>;
+    }
+    if (field.type === 'radio') {
+      return <fieldset key={field.id} className={`dynamic-choice-group${wrapperClass ? ' ' + wrapperClass : ''}`}>
+        <legend>{field.label}{!field.required && <small> (optional)</small>}</legend>
+        <div className="dynamic-choice-options">
+          {field.options.map((opt) => <label key={opt}>
+            <input type="radio" name={name} value={opt} required={field.required} />
+            <span>{opt}</span>
+          </label>)}
+        </div>
+      </fieldset>;
+    }
+    if (field.type === 'checkbox') {
+      if (hasOptions) {
+        return <fieldset key={field.id} className={`dynamic-choice-group${wrapperClass ? ' ' + wrapperClass : ''}`}>
+          <legend>{field.label}{!field.required && <small> (optional)</small>}</legend>
+          <div className="dynamic-choice-options">
+            {field.options.map((opt) => <label key={opt}>
+              <input type="checkbox" name={name} value={opt} />
+              <span>{opt}</span>
+            </label>)}
+          </div>
+        </fieldset>;
+      }
+      return <label key={field.id} className={`dynamic-checkbox-single${wrapperClass ? ' ' + wrapperClass : ''}`}>
+        <input type="checkbox" name={name} required={field.required} />
+        <span>{field.label}{!field.required && <small> (optional)</small>}</span>
+      </label>;
+    }
+    const maxLength = field.type === 'email' ? 254 : field.type === 'tel' ? 20 : field.type === 'text' ? 200 : undefined;
+    return <label key={field.id} className={wrapperClass}><span>{field.label}{!field.required && <small> (optional)</small>}</span>
+      <input name={name} type={field.type} maxLength={maxLength}
+        step={field.type === 'number' ? 'any' : undefined}
+        placeholder={field.placeholder || undefined} required={field.required} />
+    </label>;
+  });
 }
 
 function RegistrationQuestion({ settings }) {
@@ -393,30 +527,148 @@ async function publicRegistrationRequest(body) {
 function PublicRegistrationUpload({ name, label, required = false }) {
   const id = useId();
   const input = useRef(null);
-  const [filename, setFilename] = useState('');
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState('');
+
+  useEffect(() => {
+    if (!file) {
+      setPreview('');
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   function clearFile() {
     input.current.value = '';
-    setFilename('');
+    setFile(null);
     input.current.focus();
   }
 
-  return <div className="registration-upload" data-selected={Boolean(filename)}>
-    <label className="registration-upload-label">
+  return <div className="registration-upload" data-selected={Boolean(file)}>
+    <div className="registration-upload-preview" aria-hidden="true">
+      {preview && file ? <img src={preview} alt="" /> : <ActionIcon name={name === 'photo' ? 'photo' : 'identity'} />}
+    </div>
+    <div className="registration-upload-info">
       <span id={id}>{label}</span>
-      <small>{required ? 'Required' : 'Optional'}</small>
+      {file ? <small title={file.name}>{file.name}</small> : <small>{required ? 'Required' : 'Optional'}</small>}
+    </div>
+    <label className="registration-upload-label">
       <span className="registration-upload-action" aria-hidden="true">
-        <ActionIcon name="import" />{filename ? 'Change file' : 'Choose file'}
+        <ActionIcon name="import" />{file ? 'Change' : 'Choose file'}
       </span>
       <input ref={input} name={name} type="file" accept={photoFileTypes} required={required}
         aria-labelledby={id} aria-describedby="registration-upload-formats"
-        onChange={(event) => setFilename(event.target.files[0]?.name || '')} />
+        onChange={(event) => setFile(event.target.files[0] ?? null)} />
     </label>
-    {filename && <div className="registration-upload-file">
-      <span title={filename}>{filename}</span>
-      <button type="button" aria-label={`Remove ${label.toLowerCase()}`} onClick={clearFile}>Remove</button>
-    </div>}
+    {file && <button className="registration-upload-remove" type="button" aria-label={`Remove ${label}`}
+      title="Remove file" onClick={clearFile}><ActionIcon name="close" /></button>}
   </div>;
+}
+
+async function collectRegistrationPayload(form, settings) {
+  const photoFields = ['photo', ...idDocuments.map(([, , , field]) => field)];
+  const photos = {};
+  for (const field of photoFields) {
+    const file = form.get(field);
+    if (file?.size) photos[field] = await photoData(file, field === 'photo' ? 768 : 1024);
+  }
+  return {
+    name: form.get('name') ?? '',
+    email: form.get('email') ?? '',
+    phone: form.get('phone') ?? '',
+    age: form.get('age') ? Number(form.get('age')) : undefined,
+    address: form.get('address') ?? '',
+    emergencyContact: form.get('emergencyContact') ?? '',
+    branch: form.get('branch') ?? '',
+    registrationAnswer: form.get('registrationAnswer'),
+    customFields: collectCustomFieldAnswers(form, settings),
+    ...photos,
+  };
+}
+
+function RegistrationFormBody({ settings, branches = [], defaultBranch = '', emailValue = '', emailReadOnly = false, optionalUploads = false }) {
+  const orderedFields = resolvedRegistrationFields(settings).filter((field) => field.enabled !== false);
+  const detailFields = orderedFields.filter((field) => field.type !== 'file');
+  const fileFields = orderedFields.filter((field) => field.type === 'file');
+  const branchList = Array.isArray(branches) && branches.length ? branches : (settings?.branches ?? []);
+  const selectedBranch = branchList.find((name) => name === defaultBranch || name.toLowerCase() === String(defaultBranch).toLowerCase()) ?? '';
+
+  return <>
+    <fieldset className="public-registration-fields">
+      <legend>Personal details</legend>
+      <div className="public-registration-grid">
+        {detailFields.map((field) => {
+          const isCore = coreRegistrationIds.has(field.id);
+          if (isCore) {
+            if (field.id === 'name') {
+              return <label key={field.id} className="public-registration-name">{field.label}
+                <input name="name" autoComplete="name" maxLength={80} placeholder={field.placeholder || undefined} required />
+              </label>;
+            }
+            if (field.id === 'age') {
+              return <label key={field.id} className="public-registration-age">
+                <span>{field.label}{!field.required && <small> (optional)</small>}</span>
+                <input name="age" type="number" inputMode="numeric" min={1} max={120} step={1}
+                  placeholder={field.placeholder || undefined} required={field.required} />
+              </label>;
+            }
+            if (field.id === 'email') {
+              return <label key={field.id}>
+                <span>{field.label}</span>
+                <input name="email" type="email" autoComplete="email" maxLength={254}
+                  {...(emailReadOnly ? { value: emailValue, readOnly: true } : { placeholder: field.placeholder || undefined })}
+                  required aria-describedby="registration-email-note" />
+                <small id="registration-email-note">
+                  {emailReadOnly ? 'Signed in with Google.' : 'Use the email you’ll sign in with later.'}
+                </small>
+              </label>;
+            }
+            if (field.id === 'phone') {
+              return <PhoneField key={field.id} name="phone" label={field.label} autoComplete="tel-national"
+                required={field.required} nationalDigits className="public-registration-mobile"
+                describedBy="registration-mobile-error">
+                <small id="registration-mobile-error">{indianMobileMessage}</small>
+              </PhoneField>;
+            }
+            if (field.id === 'address') {
+              return <label key={field.id} className="public-registration-wide">
+                <span>{field.label}{!field.required && <small> (optional)</small>}</span>
+                <textarea name="address" autoComplete="street-address" rows={2} maxLength={500}
+                  placeholder={field.placeholder || undefined} required={field.required} />
+              </label>;
+            }
+            if (field.id === 'emergencyContact') {
+              return <PhoneField key={field.id} name="emergencyContact" label={field.label} mobile={false} required={field.required} />;
+            }
+            if (field.id === 'branch') {
+              if (!branchList.length) return null;
+              return <label key={field.id}>
+                <span>{field.label}</span>
+                <select name="branch" required defaultValue={selectedBranch || branchList[0]}>
+                  {branchList.map((branchName) => <option key={branchName}>{branchName}</option>)}
+                </select>
+              </label>;
+            }
+            return null;
+          }
+          const singleSettings = { ...settings, customFields: [field] };
+          const wideCustom = field.type === 'text' || field.type === 'textarea' || field.type === 'radio' || field.type === 'checkbox';
+          return <DynamicRegistrationFields key={field.id} settings={singleSettings} wideClassName={wideCustom ? 'public-registration-wide' : ''} />;
+        })}
+      </div>
+    </fieldset>
+    {fileFields.length > 0 && <fieldset className="public-registration-fields public-registration-documents">
+      <legend>{fileFields.some((field) => field.id === 'photo') ? 'Photo and documents' : 'Documents'}</legend>
+      <p id="registration-upload-formats">JPG, JPEG or PNG</p>
+      <div className="registration-upload-list">
+        {fileFields.map((field) => (
+          <PublicRegistrationUpload key={field.id} name={field.id} label={field.label} required={!optionalUploads && field.required} />
+        ))}
+      </div>
+    </fieldset>}
+  </>;
 }
 
 export function PublicStudentRegistration() {
@@ -441,23 +693,7 @@ export function PublicStudentRegistration() {
     setFailure('');
     setWorking(true);
     try {
-      const photoFields = ['photo', ...idDocuments.map(([, , , field]) => field)];
-      const photos = {};
-      for (const field of photoFields) {
-        const file = form.get(field);
-        if (file?.size) photos[field] = await photoData(file, field === 'photo' ? 768 : 1024);
-      }
-      await publicRegistrationRequest({
-        name: form.get('name'),
-        email: form.get('email'),
-        phone: form.get('phone'),
-        age: Number(form.get('age')),
-        address: form.get('address'),
-        emergencyContact: form.get('emergencyContact'),
-        branch: form.get('branch'),
-        registrationAnswer: form.get('registrationAnswer'),
-        ...photos,
-      });
+      await publicRegistrationRequest(await collectRegistrationPayload(form, settings));
       setSubmitted(true);
     } catch (problem) {
       setFailure(problem.message);
@@ -493,58 +729,22 @@ export function PublicStudentRegistration() {
               <p className="portal-alert" role="alert">{failure}</p>
               <button type="button" className="portal-secondary" onClick={loadSettings}>Try again</button>
             </> : <p className="portal-muted" role="status">Loading registration…</p>)}
-            {settings && <form className="portal-form" onSubmit={register}>
-              <fieldset className="public-registration-fields">
-                <legend>Personal details</legend>
-                <div className="public-registration-grid">
-                  <label className="public-registration-name">Full name
-                    <input name="name" autoComplete="name" maxLength={80} required />
-                  </label>
-                  <label className="public-registration-age">Age
-                    <input name="age" type="number" inputMode="numeric" min={1} max={120} step={1} required />
-                  </label>
-                  <label>Email<input name="email" type="email" autoComplete="email" maxLength={254} required
-                    aria-describedby="public-registration-email-note" />
-                    <small id="public-registration-email-note">Use the email you’ll sign in with later.</small>
-                  </label>
-                  <PhoneField name="phone" label="Mobile number" autoComplete="tel-national" required nationalDigits
-                    className="public-registration-mobile" describedBy="public-registration-mobile-error">
-                    <small id="public-registration-mobile-error">{indianMobileMessage}</small>
-                  </PhoneField>
-                  <label className="public-registration-wide">Address
-                    <textarea name="address" autoComplete="street-address" rows={2} maxLength={500} required />
-                  </label>
-                  <PhoneField name="emergencyContact" label="Emergency contact number" mobile={false} required />
-                  {settings.branches.length > 0 && <label>Preferred branch
-                    <select name="branch" defaultValue={settings.branches.includes(invitedBranch) ? invitedBranch : ''}>
-                      <option value="">Any branch</option>
-                      {settings.branches.map((branch) => <option key={branch}>{branch}</option>)}
-                    </select>
-                  </label>}
-                  {settings.extraLabel && <div className="public-registration-wide"><RegistrationQuestion settings={settings} /></div>}
-                </div>
-              </fieldset>
-              <fieldset className="public-registration-fields public-registration-documents">
-                <legend>{settings.photo === 'hidden' ? 'Documents' : 'Photo and documents'}</legend>
-                <p id="registration-upload-formats">JPG, JPEG or PNG</p>
-                <div className="registration-upload-list">
-                  {settings.photo !== 'hidden' && <PublicRegistrationUpload name="photo" label="Student photo"
-                    required={settings.photo !== 'optional'} />}
-                  {idDocuments.map(([kind, label, , field]) => <PublicRegistrationUpload key={kind} name={field} label={label} />)}
-                </div>
-              </fieldset>
-              {failure && <p className="portal-alert" role="alert">{failure}</p>}
-              <button className="public-registration-submit" disabled={working}>
-                {working ? 'Submitting…' : 'Submit registration'}<ActionIcon name="arrow" />
-              </button>
-            </form>}
+            {settings && (
+              <form className="portal-form" onSubmit={register}>
+                <RegistrationFormBody settings={settings} branches={settings.branches ?? []} defaultBranch={invitedBranch ?? ''} />
+                {failure && <p className="portal-alert" role="alert">{failure}</p>}
+                <button className="public-registration-submit" disabled={working}>
+                  {working ? 'Submitting…' : 'Submit registration'}<ActionIcon name="arrow" />
+                </button>
+              </form>
+            )}
           </>}
       </section>
     </div>
   </main>;
 }
 
-export function StudentRegistration({ request, email, settings, onRegistered, onSignOut, busy, error }) {
+export function StudentRegistration({ request, email, settings, branches = [], onRegistered, onSignOut, busy, error }) {
   const dialog = useRef(null);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState('');
@@ -559,19 +759,8 @@ export function StudentRegistration({ request, email, settings, onRegistered, on
     setWorking(true);
     setFailure('');
     try {
-      const file = form.get('photo');
-      const aadhaarFile = form.get('aadhaarPhoto');
-      const panFile = form.get('panPhoto');
-      const photo = file?.size ? await photoData(file) : undefined;
-      const aadhaarPhoto = aadhaarFile?.size ? await photoData(aadhaarFile, 1024) : undefined;
-      const panPhoto = panFile?.size ? await photoData(panFile, 1024) : undefined;
-      const profile = await request('student/register', {
-        name: form.get('name'),
-        photo,
-        aadhaarPhoto,
-        panPhoto,
-        registrationAnswer: form.get('registrationAnswer'),
-      });
+      const payload = await collectRegistrationPayload(form, settings);
+      const profile = await request('student/register', payload);
       onRegistered(profile);
     } catch (problem) {
       setFailure(problem.message);
@@ -580,17 +769,13 @@ export function StudentRegistration({ request, email, settings, onRegistered, on
     }
   }
 
-  return <dialog ref={dialog} className="portal portal-card student-action-dialog student-registration-dialog"
+  return <dialog ref={dialog} className="portal portal-card student-action-dialog student-registration-dialog student-registration-dialog--wide"
     aria-labelledby="student-registration-title" onCancel={(event) => event.preventDefault()}>
     <h2 id="student-registration-title">Student registration</h2>
-    {email && <p className="portal-muted">{email}</p>}
     <p className="portal-muted">The library will review your registration and assign your seat.</p>
     {(failure || error) && <p className="portal-alert" role="alert">{failure || error}</p>}
     <form className="portal-form" onSubmit={register}>
-      <label>Full name<input name="name" autoComplete="name" maxLength={80} required /></label>
-      <RegistrationPhoto settings={settings} />
-      <RegistrationDocuments />
-      <RegistrationQuestion settings={settings} />
+      <RegistrationFormBody settings={settings} branches={branches} emailValue={email ?? ''} emailReadOnly />
       <div className="student-registration-actions">
         <button type="button" className="portal-secondary" onClick={onSignOut} disabled={working || busy}>Sign out</button>
         <button className="portal-primary" disabled={working || busy}>{working ? 'Submitting…' : 'Submit registration'}</button>
@@ -649,10 +834,61 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState('');
   const [receipt, setReceipt] = useState(null);
+  const [checkInScan, setCheckInScan] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    const seatCode = params.get('seatCheckIn');
+    const shiftCode = params.get('checkIn');
+    if (seatCode) return { code: seatCode, kind: 'seat' };
+    if (shiftCode) return { code: shiftCode, kind: 'shift' };
+    return null;
+  });
+  const [checkInBusy, setCheckInBusy] = useState(false);
+  const [checkInError, setCheckInError] = useState('');
+  const [checkInDone, setCheckInDone] = useState(null);
   const receiptDialog = useRef(null);
   const editProfileDialog = useRef(null);
+  const checkInDialog = useRef(null);
   const photoUrl = '/api/auth/student/photo?v=' + photoVersion;
   const hasAssignment = Boolean(data?.assignment);
+
+  useEffect(() => {
+    if (!checkInScan || !data) return;
+    if (checkInDialog.current && !checkInDialog.current.open) {
+      checkInDialog.current.showModal();
+    }
+  }, [checkInScan, data]);
+
+  function closeCheckInDialog() {
+    setCheckInScan(null);
+    setCheckInError('');
+    setCheckInDone(null);
+    if (location.search && (location.search.includes('seatCheckIn=') || location.search.includes('checkIn='))) {
+      history.replaceState(null, '', location.pathname + (location.hash || '#attendance'));
+    }
+    if (checkInDialog.current?.open) checkInDialog.current.close();
+  }
+
+  async function submitSeatCheckIn() {
+    if (!checkInScan || !data?.id) return;
+    setCheckInBusy(true);
+    setCheckInError('');
+    try {
+      const updated = await request('student/check-in', {
+        code: checkInScan.code,
+        studentId: data.id,
+      });
+      setData(updated);
+      setCheckInDone(updated.checkIn ?? { day: updated.today, seat: updated.assignment?.seat, shift: updated.assignment?.shift });
+      setMessage('Attendance marked present!');
+      if (location.search && (location.search.includes('seatCheckIn=') || location.search.includes('checkIn='))) {
+        history.replaceState(null, '', location.pathname + '#attendance');
+      }
+    } catch (problem) {
+      setCheckInError(problem.message);
+    } finally {
+      setCheckInBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (data?.status !== 'pending' || working) return;
@@ -807,7 +1043,7 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
                     </div>
                   </div>
                   <dl className="student-id-facts">
-                    <div><dt>Seat</dt><dd>{seatVacated ? 'Unassigned' : `${assignment.seat} · ${assignment.floor}`}</dd></div>
+                    <div><dt>Seat</dt><dd>{seatVacated ? 'Unassigned' : assignment.seat}</dd></div>
                     <div><dt>Shift</dt><dd>{seatVacated ? '—' : assignment.shift}</dd>
                       {!seatVacated && <small>{shiftHours(assignment.shift, data.shiftTiming)}</small>}</div>
                     <div><dt>Valid until</dt><dd><time dateTime={assignment.validUntil}>{formatDate(assignment.validUntil)}</time></dd></div>
@@ -842,7 +1078,7 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
               <header className="workspace-heading">
                 <div>
                   <h1 id="membership-title">Membership</h1>
-                  <p>{seatVacated ? 'Seat currently unassigned' : `${assignment.branch} · ${assignment.floor} · Seat ${assignment.seat}`}</p>
+                  <p>{seatVacated ? 'Seat currently unassigned' : `${assignment.branch} · Seat ${assignment.seat}`}</p>
                 </div>
                 <span className="portal-status" data-active={membershipStatus === 'Active'}>{membershipStatus}</span>
               </header>
@@ -851,7 +1087,7 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
                   <div><dt>Days remaining</dt><dd>{seatVacated ? '—' : data.daysLeft}</dd></div>
                   <div><dt>Valid from</dt><dd>{formatDate(assignment.validFrom)}</dd></div>
                   <div><dt>Valid until</dt><dd>{formatDate(assignment.validUntil)}</dd></div>
-                  <div><dt>Seat</dt><dd>{seatVacated ? 'Unassigned' : `${assignment.branch} / ${assignment.floor} / ${assignment.seat}`}</dd></div>
+                  <div><dt>Seat</dt><dd>{seatVacated ? 'Unassigned' : `${assignment.branch} / ${assignment.seat}`}</dd></div>
                   <div><dt>Shift</dt><dd>{seatVacated ? '—' : assignment.shift}</dd>
                     {!seatVacated && <small>{shiftHours(assignment.shift, data.shiftTiming)}</small>}</div>
                 </dl>
@@ -876,7 +1112,7 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
               <header className="workspace-heading">
                 <div>
                   <h1 id="attendance-title">Attendance</h1>
-                  {!seatVacated && <p>{assignment.branch} · {assignment.floor} · Seat {assignment.seat} · {assignment.shift}</p>}
+                  {!seatVacated && <p>{assignment.branch} · Seat {assignment.seat} · {assignment.shift}</p>}
                 </div>
                 <span className="portal-status" data-active={checkedInToday}>
                   {checkedInToday ? 'Present today' : membershipStatus === 'Active' ? 'Attendance active' : membershipStatus}
@@ -888,7 +1124,7 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
                     <p className="portal-muted">Attendance opens after payment confirmation.</p>
                     <a className="portal-secondary" href="#payments">Open payments</a>
                   </div> : membershipStatus !== 'Active' ? <p className="portal-muted">An active seat assignment is required for attendance.</p>
-                  : <p className="portal-muted">Attendance is marked manually by library staff during your shift.</p>}
+                  : <p className="portal-muted">Scan the QR code on your seat during your shift to mark attendance, or ask management for manual check-in.</p>}
                 <h3>Last 7 days</h3>
                 {attendanceDays.length ? <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Attendance records"><table>
                   <thead><tr><th scope="col">Date</th><th scope="col">Seat</th><th scope="col">Shift</th><th scope="col">Status</th></tr></thead>
@@ -988,6 +1224,57 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
             )}
           </div>
         </section>
+        <dialog ref={checkInDialog} className="portal-card student-action-dialog student-check-in-dialog"
+          aria-labelledby="student-check-in-dialog-title"
+          onClose={() => { if (checkInScan) closeCheckInDialog(); }}
+          onCancel={(event) => { if (checkInBusy) event.preventDefault(); }}>
+          <header className="dialog-heading">
+            <h2 id="student-check-in-dialog-title">{checkInDone ? 'Attendance marked' : 'Mark attendance'}</h2>
+            <DialogClose label="Close attendance check-in" disabled={checkInBusy} onClick={closeCheckInDialog} />
+          </header>
+          <div className="student-check-in-dialog-body">
+            {assignment && !seatVacated && (
+              <dl className="student-check-in-summary">
+                <div><dt>Student</dt><dd>{data?.name}</dd></div>
+                <div><dt>Seat</dt><dd>{assignment.seat}</dd></div>
+                <div><dt>Shift</dt><dd>{assignment.shift}</dd></div>
+                <div><dt>Date</dt><dd>{data?.today ? formatDate(data.today) : 'Today'}</dd></div>
+              </dl>
+            )}
+            {checkInError && <p className="portal-alert" role="alert">{checkInError}</p>}
+            {checkInDone ? (
+              <div className="student-check-in-done" role="status">
+                <p className="portal-message">
+                  Present marked for seat <strong>{checkInDone.seat}</strong> ({checkInDone.shift})
+                  {checkInDone.checkedInAt && ` at ${timeLabel.format(new Date(checkInDone.checkedInAt))}`}.
+                </p>
+                <button type="button" className="portal-primary" onClick={closeCheckInDialog}>Done</button>
+              </div>
+            ) : checkedInToday ? (
+              <div className="student-check-in-done" role="status">
+                <p className="portal-message">You are already marked present today.</p>
+                <button type="button" className="portal-primary" onClick={closeCheckInDialog}>Done</button>
+              </div>
+            ) : !assignment || seatVacated ? (
+              <div className="student-check-in-done">
+                <p className="portal-alert" role="alert">An active seat assignment is required to mark attendance.</p>
+                <button type="button" className="portal-secondary" onClick={closeCheckInDialog}>Close</button>
+              </div>
+            ) : !data.membershipPaid ? (
+              <div className="student-check-in-done">
+                <p className="portal-alert" role="alert">Membership payment must be confirmed before marking attendance.</p>
+                <a className="portal-primary" href="#payments" onClick={closeCheckInDialog}>Open payments</a>
+              </div>
+            ) : (
+              <div className="student-check-in-actions">
+                <p className="portal-muted">Confirm your seat QR scan to mark today’s attendance.</p>
+                <button type="button" className="portal-primary" disabled={checkInBusy} onClick={submitSeatCheckIn}>
+                  {checkInBusy ? 'Marking…' : 'Mark attendance'}
+                </button>
+              </div>
+            )}
+          </div>
+        </dialog>
         <dialog ref={editProfileDialog} className="portal-card student-action-dialog student-profile-dialog" aria-labelledby="student-edit-profile-title"
           onCancel={(event) => { if (working) event.preventDefault(); }}>
           <div className="portal-section-heading student-profile-heading">
@@ -1260,6 +1547,138 @@ function OwnerHome({ data, seatCount, reviewStudent, renewStudent }) {
   );
 }
 
+function RenewalDurationsCard({ renewalMonths, renewalPrices = {}, working, onSave }) {
+  const [selected, setSelected] = useState(() => new Set(renewalMonths));
+  const [prices, setPrices] = useState(() => Object.fromEntries(
+    Object.entries(renewalPrices ?? {}).map(([k, v]) => [k, rupeeInput(v)]),
+  ));
+  const [draftMonth, setDraftMonth] = useState('');
+  const [draftPrice, setDraftPrice] = useState('');
+  const [draftError, setDraftError] = useState('');
+
+  useEffect(() => {
+    setSelected(new Set(renewalMonths));
+  }, [renewalMonths.join(',')]);
+
+  useEffect(() => {
+    setPrices(Object.fromEntries(Object.entries(renewalPrices ?? {}).map(([k, v]) => [k, rupeeInput(v)])));
+  }, [JSON.stringify(renewalPrices ?? {})]);
+
+  const ordered = [...selected].sort((a, b) => a - b);
+
+  function toggle(month) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(month)) next.delete(month);
+      else next.add(month);
+      return next;
+    });
+  }
+
+  function addManualMembership() {
+    const num = Number(draftMonth);
+    if (!Number.isInteger(num) || num < 1 || num > 12) {
+      setDraftError('Enter whole months between 1 and 12.');
+      return;
+    }
+    const priceText = draftPrice.trim();
+    if (priceText && (!Number.isFinite(Number(priceText)) || Number(priceText) <= 0)) {
+      setDraftError('Enter a valid price above 0.');
+      return;
+    }
+    setDraftError('');
+    setSelected((current) => new Set(current).add(num));
+    if (priceText) {
+      setPrices((current) => ({ ...current, [String(num)]: priceText }));
+    }
+    setDraftMonth('');
+    setDraftPrice('');
+  }
+
+  const pricePayload = Object.fromEntries(
+    ordered.map((m) => [String(m), prices[String(m)] ?? '']).filter(([, v]) => String(v).trim() !== ''),
+  );
+
+  return (
+    <section className="portal-card settings-card" aria-labelledby="membership-settings-title">
+      <div className="settings-card-head">
+        <div>
+          <h2 id="membership-settings-title">Membership plans</h2>
+          <p className="portal-muted">Tap quick durations or manually add a plan with months and price (₹).</p>
+        </div>
+      </div>
+      <form className="portal-form settings-card-form" onSubmit={onSave}>
+        <input type="hidden" name="renewalMonths" value={ordered.join(', ')} />
+        <input type="hidden" name="renewalPrices" value={JSON.stringify(pricePayload)} />
+
+        <div className="settings-month-chips" role="group" aria-label="Quick durations">
+          {[1, 2, 3, 4, 6, 12].map((month) => {
+            const active = selected.has(month);
+            return (
+              <button key={month} type="button" className="settings-month-chip"
+                aria-pressed={active} disabled={working} onClick={() => toggle(month)}>
+                {month} {month === 1 ? 'month' : 'months'}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="settings-add-plan-row">
+          <div className="settings-plan-field">
+            <span className="settings-plan-label">Months (1–12)</span>
+            <input type="number" inputMode="numeric" min="1" max="12" step="1"
+              placeholder="e.g. 5" value={draftMonth} disabled={working}
+              onChange={(event) => { setDraftMonth(event.target.value); setDraftError(''); }}
+              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addManualMembership(); } }} />
+          </div>
+          <div className="settings-plan-field">
+            <span className="settings-plan-label">Price (₹)</span>
+            <div className="settings-duration-price-input">
+              <span aria-hidden="true">₹</span>
+              <input type="number" inputMode="decimal" min="0.01" max="9999999.99" step="0.01"
+                placeholder="Optional" value={draftPrice} disabled={working}
+                onChange={(event) => { setDraftPrice(event.target.value); setDraftError(''); }}
+                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addManualMembership(); } }} />
+            </div>
+          </div>
+          <button type="button" className="portal-secondary settings-add-plan-btn" disabled={working} onClick={addManualMembership}>
+            + Add plan
+          </button>
+        </div>
+        {draftError && <small className="picker-error" role="alert">{draftError}</small>}
+
+        {ordered.length > 0 ? (
+          <ul className="settings-plan-list" aria-label="Configured membership plans">
+            {ordered.map((month) => (
+              <li key={month} className="settings-plan-item">
+                <strong>{month} {month === 1 ? 'month' : 'months'}</strong>
+                <div className="settings-duration-price-input settings-duration-price-input--inline">
+                  <span aria-hidden="true">₹</span>
+                  <input type="number" inputMode="decimal" min="0.01" max="9999999.99" step="0.01"
+                    aria-label={`Price for ${month} ${month === 1 ? 'month' : 'months'}`}
+                    placeholder="Manual fee" disabled={working}
+                    value={prices[String(month)] ?? ''}
+                    onChange={(event) => setPrices((current) => ({ ...current, [String(month)]: event.target.value }))} />
+                </div>
+                <button type="button" className="settings-plan-remove" disabled={working}
+                  title={`Remove ${month} ${month === 1 ? 'month' : 'months'}`}
+                  aria-label={`Remove ${month} ${month === 1 ? 'month' : 'months'}`}
+                  onClick={() => toggle(month)}>×</button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <small className="portal-muted">No quick plans added yet — custom dates &amp; manual fee only.</small>
+        )}
+
+        <div className="settings-card-footer">
+          <button className="portal-primary" disabled={working}>Save membership plans</button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 function BranchShiftSettings({ branches, shifts, shiftDefaults, request, onSaved }) {
   const [chosenBranch, setBranch] = useState('');
   const [editor, setEditor] = useState('');
@@ -1268,12 +1687,11 @@ function BranchShiftSettings({ branches, shifts, shiftDefaults, request, onSaved
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
   const dialog = useRef(null);
-  const branch = branches.includes(chosenBranch) ? chosenBranch : branches.length === 1 ? branches[0] : '';
+  const branch = branches.includes(chosenBranch) ? chosenBranch : branches[0] ?? '';
   const byShift = new Map(shiftDefaults.filter((entry) => entry.branch.toLowerCase() === branch.toLowerCase())
     .map((entry) => [entry.shift, entry]));
-  const saved = shifts.map((shift) => byShift.get(shift)).filter(Boolean);
-  const available = shifts.filter((shift) => allBranches || !byShift.has(shift));
-  const viewing = editor === 'view';
+  const saved = sortShifts(shifts).map((shift) => byShift.get(shift)).filter(Boolean);
+  const available = sortShifts(shifts).filter((shift) => allBranches || !byShift.has(shift));
   const creating = editor === 'new';
   const formShift = creating ? available.includes(draftShift) ? draftShift : available[0] : editor;
   const setting = byShift.get(formShift);
@@ -1289,11 +1707,6 @@ function BranchShiftSettings({ branches, shifts, shiftDefaults, request, onSaved
     setEditor(mode);
   }
 
-  function openBranch(name, mode) {
-    setBranch(name);
-    open(mode);
-  }
-
   async function save(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
@@ -1304,7 +1717,7 @@ function BranchShiftSettings({ branches, shifts, shiftDefaults, request, onSaved
         ...values, ...(allBranches ? { allBranches: true } : { branch }),
       });
       onSaved(result);
-      open('view');
+      dialog.current.close();
     } catch (error) {
       setFailure(error.message);
     } finally {
@@ -1312,71 +1725,87 @@ function BranchShiftSettings({ branches, shifts, shiftDefaults, request, onSaved
     }
   }
 
-  const branchSelect = <label>Branch<select value={branch} onChange={(event) => setBranch(event.target.value)}>
-    {branches.map((name) => <option key={name}>{name}</option>)}
-  </select></label>;
-
   return (
-    <section className="portal-card" aria-labelledby="branch-shifts-title">
-      <h2 id="branch-shifts-title">Branch shifts</h2>
-      {branches.length === 1 ? <div className="branch-shift-settings">
-        <div className="branch-shift-toolbar">
-          <button className="portal-secondary" type="button" onClick={() => open('view')} aria-haspopup="dialog">View shifts</button>
-          <button className="portal-primary" type="button" onClick={() => open('new')} aria-haspopup="dialog">+ Add shift</button>
+    <section className="portal-card settings-card settings-shifts-card" aria-labelledby="branch-shifts-title">
+      <div className="settings-card-head settings-shifts-head">
+        <div>
+          <h2 id="branch-shifts-title">Shifts</h2>
+          <p className="portal-muted">
+            {branch ? `Configured shift timings for ${branch}.` : 'Set timings for each shift.'}
+          </p>
         </div>
-      </div> : branches.length ? <ul className="branch-shift-list branch-shift-settings">
-        {branches.map((name) => <li key={name}>
-          <strong>{name}</strong>
-          <span>{shiftDefaults.filter(({ branch }) => branch.toLowerCase() === name.toLowerCase()).length} of {shifts.length} shifts configured</span>
-          <button className="portal-secondary" type="button" onClick={() => openBranch(name, 'view')}
-            aria-haspopup="dialog" aria-label={`View shifts for ${name}`}>View shifts</button>
-        </li>)}
-      </ul> : <p>Add a branch under <a href="#branches">Branches</a> to set up shifts.</p>}
+        {branches.length > 0 && (
+          <div className="settings-shifts-toolbar">
+            {branches.length > 1 && (
+              <select className="settings-branch-select" aria-label="Choose branch admin" value={branch}
+                onChange={(event) => setBranch(event.target.value)}>
+                {branches.map((name) => <option key={name}>{name}</option>)}
+              </select>
+            )}
+            <button className="portal-primary" type="button" onClick={() => open('new')} disabled={!available.length} aria-haspopup="dialog">
+              + Add shift
+            </button>
+          </div>
+        )}
+      </div>
+
+      {!branches.length ? (
+        <p className="portal-muted">Add a branch admin under <a href="#branches">Branch Admin</a> first to set up shifts.</p>
+      ) : saved.length ? (
+        <div className="settings-shift-cards">
+          {saved.map((entry) => (
+            <article key={entry.shift} className="settings-shift-item">
+              <div className="settings-shift-item-top">
+                <span className="shift-pill" data-shift-color={shiftColorKey(entry.shift)}>
+                  {shiftDisplayName(entry.shift)}
+                </span>
+                <button className="settings-shift-edit-btn" type="button"
+                  title={`Edit ${entry.shift} shift`} aria-label={`Edit ${entry.shift} shift`}
+                  onClick={() => open(entry.shift)}>
+                  <ActionIcon name="edit" /> Edit
+                </button>
+              </div>
+              <div className="settings-shift-item-meta">
+                <span>{shiftHours(entry.shift, entry)}</span>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <p className="portal-muted settings-empty-note">No shifts added yet for {branch}. Click <strong>+ Add shift</strong> to create your first shift.</p>
+      )}
+
       <dialog className="portal-card student-action-dialog" ref={dialog} aria-labelledby="branch-shift-dialog-title"
         onClose={() => setEditor('')} onCancel={(event) => { if (saving) event.preventDefault(); }}>
         <header className="dialog-heading">
-          <h2 id="branch-shift-dialog-title">{viewing ? 'View shifts' : creating ? 'Add shift' : `Edit ${editor}`}</h2>
+          <h2 id="branch-shift-dialog-title">{creating ? 'Add shift' : `Edit ${shiftDisplayName(editor)}`}</h2>
           <DialogClose disabled={saving} onClick={() => dialog.current.close()} />
         </header>
-        {viewing && <div className="branch-shift-settings">
-          <div className="branch-shift-toolbar portal-form">
-            {branchSelect}
-            <button className="portal-primary" type="button" onClick={() => open('new')}>+ Add shift</button>
-          </div>
-          {saved.length ? <ul className="branch-shift-list">{saved.map((entry) => <li key={entry.shift}>
-            <div><strong>{entry.shift}</strong><small>{shiftHours(entry.shift, entry)}</small></div>
-            <span>{amountLabel(entry.feePaise)}</span>
-            <button className="portal-secondary portal-icon-button" type="button" title={`Edit ${entry.shift} shift`}
-              aria-label={`Edit ${entry.shift} shift`} onClick={() => open(entry.shift)}><ActionIcon name="edit" /></button>
-          </li>)}</ul> : <p className="portal-muted">No shifts saved for this branch.</p>}
-        </div>}
-        {editor && !viewing && <form key={editor} className="portal-form branch-shift-editor" onSubmit={save}>
+        {editor && <form key={editor} className="portal-form branch-shift-editor" onSubmit={save}>
           {failure && <p className="portal-alert" role="alert">{failure}</p>}
-          <label>Apply to<select value={allBranches ? 'all' : 'branch'} disabled={saving}
-            onChange={(event) => setAllBranches(event.target.value === 'all')}>
-            <option value="branch">{branch}</option>
-            <option value="all">All branches</option>
-          </select></label>
-          {allBranches && <p className="portal-muted">Existing settings for this shift will be updated in every branch.</p>}
+          {branches.length > 1 && (
+            <label>Apply to<select value={allBranches ? 'all' : 'branch'} disabled={saving}
+              onChange={(event) => setAllBranches(event.target.value === 'all')}>
+              <option value="branch">{branch}</option>
+              <option value="all">All branch admins</option>
+            </select></label>
+          )}
+          {allBranches && <p className="portal-muted">Existing settings for this shift will be updated in every branch admin.</p>}
           {creating && formShift ? <label>Shift<select name="shift" value={formShift} disabled={saving}
             onChange={(event) => setDraftShift(event.target.value)}>
-            {available.map((name) => <option key={name}>{name}</option>)}
+            {available.map((name) => <option key={name} value={name}>{shiftDisplayName(name)}</option>)}
           </select></label> : formShift && <input type="hidden" name="shift" value={formShift} />}
           {!formShift && <p className="portal-muted">All shifts are already configured for {branch}.</p>}
           {formShift && <fieldset key={formShift} className="branch-shift-fields" disabled={saving}>
-            {formShift !== fullDayShift && <div className="branch-shift-times">
+            {formShift !== fullDayShift ? <div className="branch-shift-times">
               <ShiftTimePicker label="Start time" name="start" defaultValue={setting?.start} required />
               <ShiftTimePicker label="End time" name="end" defaultValue={setting?.end} required />
-            </div>}
-            <label>Default membership fee (INR)
-              <input name="feeAmount" type="number" min="0.01" max="9999999.99" step="0.01"
-                defaultValue={rupeeInput(setting?.feePaise)} required />
-            </label>
+            </div> : <p className="portal-muted">24-hour full day shift — no start or end time needed.</p>}
           </fieldset>}
           <div className="branch-shift-toolbar">
-            <button className="portal-secondary" type="button" disabled={saving} onClick={() => open('view')}>Back to shifts</button>
+            <button className="portal-secondary" type="button" disabled={saving} onClick={() => dialog.current.close()}>Cancel</button>
             <button className="portal-primary" disabled={saving || !formShift}>
-              {saving ? 'Saving…' : allBranches ? 'Save to all branches' : creating ? 'Create shift' : 'Save changes'}
+              {saving ? 'Saving…' : allBranches ? 'Save to all' : creating ? 'Create shift' : 'Save changes'}
             </button>
           </div>
         </form>}
@@ -1385,31 +1814,206 @@ function BranchShiftSettings({ branches, shifts, shiftDefaults, request, onSaved
   );
 }
 
-function RegistrationSettings({ settings, handle, working, onSaved }) {
-  return <section className="portal-card" aria-labelledby="registration-settings-title">
-    <h2 id="registration-settings-title">Registration form</h2>
-    <form className="portal-form" onSubmit={(event) => handle(event, 'owner/registration-settings', onSaved)}>
-      <div className="portal-form registration-setting-fields">
-        <label>Photo<select name="photo" defaultValue={settings?.photo ?? 'required'}>
-          <option value="required">Required</option>
-          <option value="optional">Optional</option>
-          <option value="hidden">Hidden</option>
-        </select></label>
-        <label>Extra field label<input name="extraLabel" maxLength={60} defaultValue={settings?.extraLabel ?? ''} />
-          <small>Leave blank to hide the extra text field.</small>
-        </label>
-        <label>Extra field
-          <select name="extraRequired" defaultValue={String(settings?.extraRequired ?? false)}>
-            <option value="false">Optional</option><option value="true">Required</option>
-          </select>
-        </label>
+function createEmptyCustomField() {
+  return {
+    id: 'f_' + Math.random().toString(36).slice(2, 10),
+    label: '',
+    type: 'text',
+    placeholder: '',
+    required: false,
+    enabled: true,
+    optionsText: '',
+  };
+}
+
+function buildBuilderFields(settings) {
+  return resolvedRegistrationFields(settings).map((field) => ({
+    ...field,
+    system: Boolean(field.system || coreRegistrationIds.has(field.id)),
+    locked: Boolean(field.locked || field.id === 'name' || field.id === 'email'),
+    enabled: field.enabled !== false,
+    optionsText: Array.isArray(field.options) ? field.options.join('\n') : '',
+  }));
+}
+
+function RegistrationSettings({ settings, request, working, onSaved }) {
+  const dialog = useRef(null);
+  const [fields, setFields] = useState(() => buildBuilderFields(settings));
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState('');
+  const savedFields = buildBuilderFields(settings);
+  const savedVisibleCount = savedFields.filter((field) => field.enabled).length;
+  const savedCustomCount = savedFields.filter((field) => !field.system).length;
+  const customCount = fields.filter((field) => !field.system).length;
+  const busy = working || saving;
+
+  function openDialog() {
+    setFields(buildBuilderFields(settings));
+    setFailure('');
+    dialog.current?.showModal();
+  }
+
+  function updateField(index, patch) {
+    setFields((current) => current.map((item, i) => i === index ? { ...item, ...patch } : item));
+  }
+
+  function moveField(index, direction) {
+    setFields((current) => {
+      const target = index + direction;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  function removeField(index) {
+    setFields((current) => current.filter((item, i) => i !== index || item.system));
+  }
+
+  async function submitForm(event) {
+    event.preventDefault();
+    setSaving(true);
+    setFailure('');
+    try {
+      const result = await request('owner/registration-settings', {
+        customFields: fields.map(({ id, label, type, placeholder, required, enabled, optionsText, system, locked }) => ({
+          id,
+          label,
+          type,
+          placeholder,
+          required: locked ? true : required,
+          enabled: locked ? true : enabled,
+          system,
+          locked,
+          options: !system && registrationOptionTypes.has(type)
+            ? optionsText.split(/[\n,]/).map((opt) => opt.trim()).filter(Boolean)
+            : [],
+        })),
+      });
+      dialog.current?.close();
+      onSaved(result);
+    } catch (problem) {
+      setFailure(problem.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="portal-card reg-builder-card" aria-labelledby="registration-settings-title">
+    <div className="reg-builder-heading">
+      <div>
+        <h2 id="registration-settings-title">Registration form</h2>
+        <p className="portal-muted">
+          {savedVisibleCount} of {savedFields.length} fields visible · {savedCustomCount}/30 custom fields.
+          Customize the Join QR and student registration forms.
+        </p>
       </div>
-      <button className="portal-primary" disabled={working}>Save registration form</button>
-    </form>
+      <button type="button" className="portal-primary" aria-haspopup="dialog" disabled={busy} onClick={openDialog}>
+        <ActionIcon name="edit" />Edit registration form
+      </button>
+    </div>
+    <dialog ref={dialog} className="portal-card student-action-dialog reg-builder-dialog"
+      aria-labelledby="reg-builder-dialog-title"
+      onCancel={(event) => { if (busy) event.preventDefault(); else setFailure(''); }}>
+      <header className="dialog-heading">
+        <div>
+          <h2 id="reg-builder-dialog-title">Registration form builder</h2>
+          <p className="portal-muted">{fields.length} total · {customCount}/30 custom</p>
+        </div>
+        <DialogClose disabled={busy} onClick={() => { setFailure(''); dialog.current?.close(); }} />
+      </header>
+      <form className="portal-form reg-builder-form" onSubmit={submitForm}>
+        {failure && <p className="portal-alert" role="alert">{failure}</p>}
+        <div className="reg-builder-list">
+          {fields.map((field, index) => {
+            const isCore = Boolean(field.system);
+            const isLocked = Boolean(field.locked);
+            const needsOptions = !isCore && registrationOptionTypes.has(field.type);
+            const showPlaceholder = !['radio', 'checkbox', 'date', 'file'].includes(field.type) &&
+              field.id !== 'phone' && field.id !== 'emergencyContact';
+            return <article key={field.id} className={`reg-builder-item${field.enabled ? '' : ' is-disabled'}`}>
+              <header className="reg-builder-item-head">
+                <span className="reg-builder-badge">#{index + 1}</span>
+                {isCore && <span className="reg-builder-core-badge">{isLocked ? 'Required core' : 'Core'}</span>}
+                <label className="reg-builder-enable">
+                  <input type="checkbox" checked={isLocked ? true : field.enabled} disabled={busy || isLocked}
+                    onChange={(event) => updateField(index, { enabled: event.target.checked })} />
+                  <span>{field.enabled ? 'Visible' : 'Hidden'}</span>
+                </label>
+                <div className="reg-builder-item-actions">
+                  <button type="button" className="portal-secondary portal-icon-button" disabled={busy || index === 0}
+                    title="Move up" aria-label={`Move field ${index + 1} up`} onClick={() => moveField(index, -1)}>↑</button>
+                  <button type="button" className="portal-secondary portal-icon-button" disabled={busy || index === fields.length - 1}
+                    title="Move down" aria-label={`Move field ${index + 1} down`} onClick={() => moveField(index, 1)}>↓</button>
+                  {!isCore && <button type="button" className="portal-secondary ui-danger portal-icon-button" disabled={busy}
+                    title="Delete field" aria-label={`Delete field ${index + 1}`} onClick={() => removeField(index)}>
+                    <ActionIcon name="delete" />
+                  </button>}
+                </div>
+              </header>
+              <div className="reg-builder-item-grid">
+                <label>Field label
+                  <input type="text" maxLength={80} value={field.label} required disabled={busy}
+                    placeholder="e.g. Father's name, College, Study goal"
+                    onChange={(event) => updateField(index, { label: event.target.value })} />
+                </label>
+                <label>Field type
+                  {isCore ? (
+                    <input type="text" value={registrationFieldTypeLabels[field.type] ?? field.type} readOnly disabled />
+                  ) : (
+                    <select value={field.type} disabled={busy}
+                      onChange={(event) => updateField(index, { type: event.target.value })}>
+                      {registrationFieldTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  )}
+                </label>
+                <label>Requirement
+                  <select value={String(isLocked ? true : field.required)} disabled={busy || isLocked}
+                    onChange={(event) => updateField(index, { required: event.target.value === 'true' })}>
+                    <option value="false">Optional</option>
+                    <option value="true">Required</option>
+                  </select>
+                </label>
+                {showPlaceholder && <label className="reg-builder-wide">Placeholder (optional)
+                  <input type="text" maxLength={120} value={field.placeholder ?? ''} disabled={busy}
+                    placeholder="Hint shown inside the field"
+                    onChange={(event) => updateField(index, { placeholder: event.target.value })} />
+                </label>}
+                {needsOptions && <label className="reg-builder-wide">
+                  {field.type === 'checkbox' ? 'Options (optional — leave blank for single Yes/No checkbox)' : 'Options (one per line or comma-separated)'}
+                  <textarea rows={2} value={field.optionsText} disabled={busy}
+                    required={field.type === 'select' || field.type === 'radio'}
+                    placeholder={field.type === 'checkbox' ? 'e.g. Morning, Evening (or blank for Yes/No)' : 'e.g.\nOption 1\nOption 2\nOption 3'}
+                    onChange={(event) => updateField(index, { optionsText: event.target.value })} />
+                </label>}
+              </div>
+            </article>;
+          })}
+        </div>
+        <div className="reg-builder-footer">
+          <button type="button" className="portal-secondary" disabled={busy || customCount >= 30}
+            onClick={() => setFields((current) => [...current, { ...createEmptyCustomField(), system: false, locked: false }])}>
+            <ActionIcon name="add" />Add field
+          </button>
+          <div className="reg-builder-footer-actions">
+            <button type="button" className="portal-secondary" disabled={busy}
+              onClick={() => { setFailure(''); dialog.current?.close(); }}>Cancel</button>
+            <button className="portal-primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Save registration form'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </dialog>
   </section>;
 }
 
-export function StudentAdmin({ request, onSignOut, busy, error }) {
+export function StudentAdmin({ request, onSignOut, busy, error, session, setSession }) {
+  const isOwner = !session?.role || session.role === 'superadmin';
+  const permissions = session?.permissions ?? [];
+  const can = (permission) => isOwner || permissions.includes(permission);
+  const lockedBranch = !isOwner ? (session?.branch || '') : '';
   const [data, setData] = useState(null);
   const renewalMonths = data?.renewalMonths ?? defaultRenewalMonths;
   const [failure, setFailure] = useState('');
@@ -1417,9 +2021,11 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
   const [working, setWorking] = useState(false);
   const [seats, setSeats] = useState(null);
   const [selectedStudentId, setSelectedStudentId] = useState(null);
-  const [paymentFocus, setPaymentFocus] = useState(null);
+  const [studentFocus, setStudentFocus] = useState(null);
   const [renewalFocus, setRenewalFocus] = useState(null);
-  const [branch, setBranch] = useState('');
+  const [selectedBranch, setSelectedBranch] = useState('');
+  const branch = lockedBranch || selectedBranch;
+  const setBranch = (value) => { if (!lockedBranch) setSelectedBranch(value); };
   const [financeFilterTarget, setFinanceFilterTarget] = useState(null);
   const [collectionsRevision, setCollectionsRevision] = useState(0);
   const [settingsTab, setSettingsTab] = useState('general');
@@ -1428,22 +2034,61 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
   const visibleBranches = branches.filter(inBranch);
   const visibleStudents = branch ? data?.students.filter(({ assignment, intakeBranch }) => inBranch(assignment?.branch ?? intakeBranch)) : data?.students;
   const seatCount = seats && (branch ? seats.filter((seat) => inBranch(seat.branch)).length : seats.length);
+  const canLoadWorkspace = isOwner || permissions.length > 0;
+  const canViewStudents = can('students');
+  const canViewRenewals = can('home') || can('students');
+  const canViewSeats = can('seats') || can('students');
+  const canViewGeneralSettings = can('membershipSettings') || can('shiftSettings') || can('settings');
+  const canViewCommsSettings = can('registrationSettings') || can('whatsappSettings');
+  const canViewWebsiteSettings = can('websiteSettings');
+  const availableSettingsTabs = [
+    ...(canViewGeneralSettings ? [['general', 'General & Shifts']] : []),
+    ...((!isOwner || !branch) && canViewCommsSettings ? [['communications', 'Registration & WhatsApp']] : []),
+    ...((!isOwner || !branch) && canViewWebsiteSettings ? [['website', 'Public Website']] : []),
+  ];
+  const activeSettingsTab = availableSettingsTabs.some(([id]) => id === settingsTab)
+    ? settingsTab : availableSettingsTabs[0]?.[0] ?? 'general';
 
   useEffect(() => {
+    if (isOwner || !setSession) return;
+    let active = true;
+    async function syncSession() {
+      try {
+        const latest = await request('staff/session');
+        if (active && latest) setSession(latest);
+      } catch {
+        // Keep current session until next refresh.
+      }
+    }
+    const timer = window.setInterval(syncSession, 15_000);
+    window.addEventListener('focus', syncSession);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncSession);
+    };
+  }, [isOwner, request, setSession]);
+
+  useEffect(() => {
+    if (!canLoadWorkspace) {
+      setData(null);
+      return;
+    }
     request('owner/students').then(setData).catch((problem) => setFailure(problem.message));
-  }, [request]);
+  }, [request, canLoadWorkspace]);
 
   useEffect(() => {
     let active = true;
     let refreshing = false;
 
     async function refreshStudents() {
-      if (refreshing || document.hidden || location.hash !== '#students') return;
+      if (!canViewStudents || refreshing || document.hidden || location.hash !== '#students') return;
       refreshing = true;
       try {
-        const { students } = await request('owner/students');
+        const { students, today } = await request('owner/students');
         if (active) setData((current) => {
           if (!current) return current;
+          if (today !== current.today) return { ...current, today, students };
           const existing = new Set(current.students.map(({ _id }) => _id));
           const added = students.filter(({ _id }) => !existing.has(_id));
           return added.length ? { ...current, students: [...added, ...current.students] } : current;
@@ -1479,7 +2124,7 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
     let active = true;
     let loading = false;
     async function refreshRenewalRequests() {
-      if (loading || document.hidden || !['', '#home'].includes(location.hash)) return;
+      if (!canViewRenewals || loading || document.hidden || !['', '#home'].includes(location.hash)) return;
       loading = true;
       try {
         const { students, today } = await request('owner/renewal-requests');
@@ -1552,20 +2197,20 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
       return { ...current, students };
     });
     setSelectedStudentId((current) => (current === id ? null : current));
-    setPaymentFocus((current) => (current === id ? null : current));
+    setStudentFocus((current) => (current === id ? null : current));
     setRenewalFocus((current) => (current === id ? null : current));
     refreshCollections();
   }
 
-  function openStudentPayments(id) {
+  function showStudentInList(id) {
     setSelectedStudentId(id);
-    setPaymentFocus(id);
+    setStudentFocus(id);
   }
 
   function renewStudent(id) {
     setFailure('');
     setMessage('');
-    setPaymentFocus(null);
+    setStudentFocus(null);
     setSelectedStudentId(id);
     setRenewalFocus(id);
     location.hash = 'students';
@@ -1576,37 +2221,63 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
   }
 
   function renderBranchFilter(section) {
+    if (!isOwner) return null;
     if (section === 'finance' && data) return <div ref={setFinanceFilterTarget} />;
     return <BranchFilter value={branch} onChange={setBranch} options={[
-      ['', 'All branches'],
+      ['', 'All branch admins'],
       ...branches.map((name) => [name, name]),
       ...(branch && !branches.includes(branch) ? [[branch, branch]] : []),
     ]} />;
   }
 
+  const navigation = [
+    ...(can('home') ? [['home', 'Home']] : []),
+    ...(can('branches') ? [['branches', 'Branch Admin']] : []),
+    ...(can('management') ? [['staff-access', 'Management']] : []),
+    ...(!isOwner && can('attendance') ? [['owner-attendance', 'Attendance']] : []),
+    ...(can('seats') ? [['bookings', 'Seats']] : []),
+    ...(can('students') ? [['students', 'Students']] : []),
+    ...(can('finance') || can('revenue') ? [['finance', 'Finance']] : []),
+    ...(can('enquiries') ? [['enquiries', 'Enquiries']] : []),
+    ...(can('settings') ? [['settings', 'Settings']] : []),
+    ...(can('joinQr') ? [['registration-qr', 'Join QR']] : []),
+  ];
+  const shellNavigation = navigation.length ? navigation : [['no-access', 'Access']];
+
   return (
-    <PortalShell title="Owner workspace" className="owner-portal" onSignOut={onSignOut} busy={busy} sidebar
+    <PortalShell title={isOwner ? 'Owner workspace' : 'Management workspace'} className="owner-portal"
+      accountName={isOwner ? undefined : (session?.name || 'Management')}
+      accountEmail={isOwner ? undefined : session?.email}
+      onSignOut={onSignOut} busy={busy} sidebar
       renderTopbarAction={renderBranchFilter}
-      navigation={[['home', 'Home'], ['branches', 'Branches'], ['staff-access', 'Staff'], ['bookings', 'Seats'], ['students', 'Students'],
-        ['finance', 'Finance'], ['revenue', 'Revenue'],
-        ['enquiries', 'Enquiries'],
-        ['settings', 'Settings'], ['registration-qr', 'Join QR'],
-      ]}>
+      navigation={shellNavigation}>
       {(activeSection) => <>
-        <SeatBooking registeredBranches={branches} request={request} onStudentChange={updateStudent} onSeatsChange={setSeats} QrLink={QrLink}
-          onFees={openStudentPayments} shiftDefaults={data?.shiftDefaults} branch={branch} onBranchChange={setBranch}
-          hidden={activeSection !== 'bookings'} />
+        {activeSection === 'no-access' && <section className="portal-card">
+          <h1>No permissions assigned</h1>
+          <p className="portal-muted">No workspace permissions are assigned to your account yet. Ask the owner to grant access.</p>
+        </section>}
+        {canViewSeats && <SeatBooking registeredBranches={branches} request={request} onStudentChange={updateStudent} onSeatsChange={setSeats} QrLink={QrLink}
+          canSeatQr={can('seatQr')}
+          registrationSettings={data?.registration}
+          RegistrationFormBody={RegistrationFormBody}
+          collectRegistrationPayload={collectRegistrationPayload}
+          onStudentSelect={canViewStudents ? showStudentInList : undefined} shiftDefaults={data?.shiftDefaults} branch={branch} onBranchChange={setBranch}
+          hidden={activeSection !== 'bookings'} />}
         {(failure || error) && <p className="portal-alert" role="alert">{failure || error}</p>}
         {message && <p className="portal-message" role="status">{message}</p>}
-        {!data && !failure && <p role="status">Loading students…</p>}
+        {canLoadWorkspace && !data && !failure && <p role="status">Loading workspace…</p>}
         {data && <>
+          {activeSection === 'owner-attendance' && !isOwner && can('attendance') && <StaffAttendance key={branch} request={request}
+            shifts={data.shifts} today={data.today} branch={branch} canMark={can('mark')} canRemove={can('removeAttendance')} />}
           {activeSection === 'staff-access' && <AttendanceStaffAccess request={request} branchFilter={branch} branches={branches} />}
           {activeSection === 'branches' && <BranchDirectory request={request} names={visibleBranches} seats={seats}
             branchFilter={branch} details={data.branchDetails ?? []} onChange={(changed, removed, previousName) => {
               const oldName = previousName || changed.name;
               const renamed = !removed && previousName && previousName !== changed.name;
-              if (removed) setBranch((current) => current === changed.name ? '' : current);
-              else if (renamed) setBranch((current) => current === previousName ? changed.name : current);
+              if (removed) {
+                setBranch((current) => current === changed.name ? '' : current);
+                setSeats((current) => current && current.filter((seat) => seat.branch !== changed.name));
+              } else if (renamed) setBranch((current) => current === previousName ? changed.name : current);
               if (renamed) {
                 setSeats((current) => current && current.map((seat) => seat.branch === previousName
                   ? { ...seat, branch: changed.name, key: seatKey(changed.name, seat.floor ?? defaultSeatFloor, seat.seat) } : seat));
@@ -1618,7 +2289,12 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
                   .map((entry) => movedStaff && Array.isArray(entry.staff)
                     ? { ...entry, staff: entry.staff.filter((email) => !movedStaff.has(email)) }
                     : entry);
-                const nextStudents = renamed ? current.students.map((student) => {
+                const nextStudents = removed ? current.students.map((student) => {
+                  const updates = {};
+                  if (student.intakeBranch === changed.name) updates.intakeBranch = undefined;
+                  if (student.assignment?.branch === changed.name) updates.assignment = null;
+                  return Object.keys(updates).length ? { ...student, ...updates } : student;
+                }) : renamed ? current.students.map((student) => {
                   const updates = {};
                   if (student.intakeBranch === previousName) updates.intakeBranch = changed.name;
                   if (student.assignment?.branch === previousName) {
@@ -1639,8 +2315,10 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
                   }
                   return Object.keys(updates).length ? { ...student, ...updates } : student;
                 }) : current.students;
-                const nextShiftDefaults = renamed ? (current.shiftDefaults ?? []).map((entry) =>
-                  entry.branch === previousName ? { ...entry, branch: changed.name } : entry) : current.shiftDefaults;
+                const nextShiftDefaults = removed
+                  ? (current.shiftDefaults ?? []).filter((entry) => entry.branch !== changed.name)
+                  : renamed ? (current.shiftDefaults ?? []).map((entry) =>
+                    entry.branch === previousName ? { ...entry, branch: changed.name } : entry) : current.shiftDefaults;
                 return {
                   ...current,
                   branches: [...new Set([...(current.branches ?? []).filter((name) => name !== changed.name && name !== oldName), ...(removed ? [] : [changed.name])])],
@@ -1652,13 +2330,12 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
             }} />}
           {activeSection === 'enquiries' && <EnquiryInbox key={branch} request={request} branch={branch} />}
           {activeSection === 'finance' && <FinanceWorkspace request={request} today={data.today}
+            isOwner={isOwner}
             branch={branch} branches={branches} onBranchChange={setBranch} branchFilterTarget={financeFilterTarget}
             amountLabel={amountLabel} formatDate={formatDate} onPaymentVoided={({ student }) => {
               updateStudent(student);
               refreshCollections();
             }} />}
-          {activeSection === 'revenue' && <RevenueWorkspace request={request} today={data.today}
-            branch={branch} amountLabel={amountLabel} formatDate={formatDate} />}
           {activeSection === 'home' && <OwnerHome data={{ ...data, students: visibleStudents,
             collections: branch ? data.collections.filter(({ _id }) => inBranch(_id.branch)) : data.collections,
           }} seatCount={seatCount} reviewStudent={setSelectedStudentId} renewStudent={renewStudent} />}
@@ -1666,65 +2343,63 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
             <header className="workspace-heading">
               <div>
                 <h1 id="workspace-settings-title">Settings</h1>
-                <p>{branch ? `Branch shift settings for ${branch}` : 'Manage memberships, UPI, shifts, WhatsApp, and public website.'}</p>
+                <p>{branch ? `Branch Admin shift settings for ${branch}` : 'Manage memberships, UPI, shifts, WhatsApp, and public website.'}</p>
               </div>
-              {!branch && <div className="finance-views owner-settings-tabs" role="tablist" aria-label="Settings sections">
-                {[['general', 'General & Shifts'], ['communications', 'Registration & WhatsApp'], ['website', 'Public Website']].map(([id, label]) => (
-                  <button key={id} type="button" role="tab" aria-selected={settingsTab === id} aria-pressed={settingsTab === id}
+              {availableSettingsTabs.length > 1 && <div className="finance-views owner-settings-tabs" role="tablist" aria-label="Settings sections">
+                {availableSettingsTabs.map(([id, label]) => (
+                  <button key={id} type="button" role="tab" aria-selected={activeSettingsTab === id} aria-pressed={activeSettingsTab === id}
                     onClick={() => setSettingsTab(id)}>{label}</button>
                 ))}
               </div>}
             </header>
-            {(branch || settingsTab === 'general') && <div className="owner-settings-grid">
-              {!branch && <><section className="portal-card" aria-labelledby="membership-settings-title">
-                <h2 id="membership-settings-title">Membership settings</h2>
-                <form className="portal-form" onSubmit={(event) => handle(event, 'owner/membership-settings', ({ renewalMonths }, form) => {
-                  setData((current) => ({ ...current, renewalMonths }));
-                  form.elements.renewalMonths.value = renewalMonths.join(', ');
-                  setMessage('Renewal durations saved.');
-                })}>
-                  <label>Renewal durations (months)
-                    <input name="renewalMonths" defaultValue={renewalMonths.join(', ')}
-                      aria-describedby="renewal-duration-help" disabled={working} />
-                    <small id="renewal-duration-help">Enter whole months from 1 to 12, separated by commas. Leave blank to use custom dates only.</small>
-                  </label>
-                  <button className="portal-primary" disabled={working}>Save renewal durations</button>
-                </form>
-              </section>
-              <section className="portal-card" aria-labelledby="payment-settings-title">
-                <h2 id="payment-settings-title">Payment settings</h2>
-                <form className="portal-form" onSubmit={(event) => handle(event, 'owner/membership-settings', ({ defaultUpiId }, form) => {
-                  setData((current) => ({ ...current, defaultUpiId }));
-                  form.elements.upiId.value = defaultUpiId;
-                  setMessage('Default UPI ID saved.');
-                })}>
-                  <label>Default UPI ID
-                    <input name="upiId" defaultValue={data.defaultUpiId ?? ''} placeholder="name@bank"
-                      autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={254} disabled={working} />
-                    <small>Prefills the UPI ID when you generate a student payment QR.</small>
-                  </label>
-                  <button className="portal-primary" disabled={working}>Save UPI ID</button>
-                </form>
-              </section></>}
-              <BranchShiftSettings key={branch} branches={visibleBranches} shifts={data.shifts} request={request}
+            {activeSettingsTab === 'general' && canViewGeneralSettings && <div className="settings-general-layout">
+              {(!isOwner || !branch) && can('membershipSettings') && <div className="settings-general-top">
+                <RenewalDurationsCard renewalMonths={renewalMonths} renewalPrices={data.renewalPrices ?? {}} working={working}
+                  onSave={(event) => handle(event, 'owner/membership-settings', ({ renewalMonths: nextMonths, renewalPrices: nextPrices }) => {
+                    setData((current) => ({ ...current, renewalMonths: nextMonths, renewalPrices: nextPrices ?? {} }));
+                    setMessage('Renewal durations & prices saved.');
+                  })} />
+                <section className="portal-card settings-card" aria-labelledby="payment-settings-title">
+                  <div className="settings-card-head">
+                    <div>
+                      <h2 id="payment-settings-title">Payment UPI ID</h2>
+                      <p className="portal-muted">Auto-fills whenever you generate a student payment QR code.</p>
+                    </div>
+                  </div>
+                  <form className="portal-form settings-card-form" onSubmit={(event) => handle(event, 'owner/membership-settings', ({ defaultUpiId }, form) => {
+                    setData((current) => ({ ...current, defaultUpiId }));
+                    form.elements.upiId.value = defaultUpiId;
+                    setMessage('Default UPI ID saved.');
+                  })}>
+                    <label>UPI ID
+                      <input name="upiId" defaultValue={data.defaultUpiId ?? ''} placeholder="e.g. yourname@oksbi"
+                        autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={254} disabled={working} />
+                    </label>
+                    <div className="settings-card-footer">
+                      <button className="portal-primary" disabled={working}>Save UPI ID</button>
+                    </div>
+                  </form>
+                </section>
+              </div>}
+              {can('shiftSettings') && <BranchShiftSettings key={branch} branches={visibleBranches} shifts={data.shifts} request={request}
                 shiftDefaults={data.shiftDefaults ?? []} onSaved={({ setting, settings = [setting] }) => {
                   setData((current) => ({ ...current,
                     shiftDefaults: [...(current.shiftDefaults ?? []).filter((entry) => !settings.some(({ _id }) => _id === entry._id)), ...settings],
                   }));
-                  setMessage('Branch shift defaults saved.');
-                }} />
+                  setMessage('Branch Admin shift defaults saved.');
+                }} />}
             </div>}
-            {!branch && settingsTab === 'communications' && <><RegistrationSettings key={JSON.stringify(data.registration)} settings={data.registration} handle={handle} working={working}
+            {activeSettingsTab === 'communications' && canViewCommsSettings && <>{can('registrationSettings') && <RegistrationSettings key={JSON.stringify(data.registration)} settings={data.registration} request={request} working={working}
               onSaved={({ registration }) => {
                 setData((current) => ({ ...current, registration }));
                 setMessage('Registration form saved.');
-              }} />
-            {data.whatsapp && <WhatsAppSettings key={JSON.stringify(data.whatsapp)} settings={data.whatsapp} working={working}
+              }} />}
+            {can('whatsappSettings') && data.whatsapp && <WhatsAppSettings key={JSON.stringify(data.whatsapp)} settings={data.whatsapp} working={working}
               onSave={(event) => handle(event, 'owner/whatsapp-settings', ({ whatsapp }) => {
                 setData((current) => ({ ...current, whatsapp }));
                 setMessage('WhatsApp settings saved.');
               })} />}</>}
-            {!branch && settingsTab === 'website' && <PublicLibrarySettings request={request} encodePhoto={photoData} />}
+            {activeSettingsTab === 'website' && canViewWebsiteSettings && <PublicLibrarySettings request={request} encodePhoto={photoData} />}
           </section>}
           {activeSection === 'registration-qr' && <section className="owner-qr-page" id="registration-qr">
             <header className="workspace-heading">
@@ -1732,7 +2407,6 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
                 <h1>Join QR</h1>
                 <p>Students can scan the QR to register. New entries appear under Students → Pending.</p>
               </div>
-              <a className="portal-secondary" href="#students">← Back to students</a>
             </header>
             <div className="portal-card portal-qr-card">
               <h2>{branch ? `Registration QR · ${branch}` : 'Student registration QR'}</h2>
@@ -1746,9 +2420,10 @@ export function StudentAdmin({ request, onSignOut, busy, error }) {
           </section>}
           {activeSection === 'students' && <StudentWorkspace
             students={visibleStudents} allStudents={data.students} branch={branch} seats={seats} shifts={data.shifts}
-            paymentFocus={paymentFocus} whatsapp={data.whatsapp}
+            registrationSettings={data.registration}
+            studentFocus={studentFocus} onStudentFocused={() => setStudentFocus(null)} whatsapp={data.whatsapp}
             renewalFocus={renewalFocus} onRenewalOpened={() => setRenewalFocus(null)}
-            renewalMonths={renewalMonths} shiftDefaults={data.shiftDefaults ?? []}
+            renewalMonths={renewalMonths} renewalPrices={data.renewalPrices ?? {}} shiftDefaults={data.shiftDefaults ?? []}
             selectedId={selectedStudentId} setSelectedId={setSelectedStudentId} today={data.today}
             working={working} failure={failure} handle={handle} request={request} onCreated={(created) => {
               const createdIds = new Set(created.map(({ _id }) => _id));
@@ -1782,29 +2457,29 @@ export function StaffPortal({ request, session, onSignOut, busy, error }) {
     return () => { active = false; clearInterval(timer); window.removeEventListener('focus', load); };
   }, [request]);
   const permissions = options?.permissions ?? [];
-  const navigation = [['home', 'My branch']];
+  const navigation = [['home', 'My branch admin']];
   if (options?.branch) {
     if (permissions.includes('attendance')) navigation.push(['owner-attendance', 'Attendance']);
     if (permissions.includes('students')) navigation.push(['students', 'Students']);
     if (permissions.includes('seats')) navigation.push(['bookings', 'Seats']);
   }
 
-  return <PortalShell title="Staff portal" navigation={navigation} sidebar
-    accountName={session.name || 'Staff'} accountEmail={session.email} onSignOut={onSignOut} busy={busy}>
+  return <PortalShell title="Management portal" navigation={navigation} sidebar
+    accountName={session.name || 'Management'} accountEmail={session.email} onSignOut={onSignOut} busy={busy}>
     {(section) => <>
       {(failure || error) && <p className="portal-alert" role="alert">{failure || error}</p>}
-      {!options && !failure && <p className="portal-muted" role="status">Loading branch access…</p>}
+      {!options && !failure && <p className="portal-muted" role="status">Loading branch admin access…</p>}
       {section === 'home' && options && <section className="owner-home" aria-labelledby="staff-home-title">
         <header className="student-id-intro workspace-heading">
           <div>
-            <h1 id="staff-home-title">{options.branch || 'My branch'}</h1>
+            <h1 id="staff-home-title">{options.branch || 'My branch admin'}</h1>
             <p>Signed in as {session.name || session.email}</p>
           </div>
           {options.today && <p><time dateTime={options.today}>{formatDate(options.today)}</time></p>}
         </header>
         {!options.branch ? <section className="portal-card">
-          <h2>No branch assigned</h2>
-          <p className="portal-muted">No branch is assigned to your account yet. Ask the owner to assign you to a branch.</p>
+          <h2>No branch admin assigned</h2>
+          <p className="portal-muted">No branch admin is assigned to your account yet. Ask the owner to assign you to a branch admin.</p>
         </section> : <div className="owner-home-side">
           <div className="owner-metrics staff-metrics">
             {options.students && <a className="portal-card" href="#students"><h2>Students</h2><strong>{options.students.length}</strong></a>}
@@ -1819,7 +2494,7 @@ export function StaffPortal({ request, session, onSignOut, busy, error }) {
             <h2 id="staff-actions-title">Quick actions</h2>
             {navigation.length > 1 ? <div className="owner-shortcuts staff-shortcuts">
               {navigation.slice(1).map(([id, label]) => <a key={id} href={'#' + id}><span><PortalIcon name={id} /></span>{label}</a>)}
-            </div> : <p className="portal-muted">No operational permissions assigned yet. Contact the owner for branch permissions.</p>}
+            </div> : <p className="portal-muted">No operational permissions assigned yet. Contact the owner for branch admin permissions.</p>}
           </section>
         </div>}
       </section>}
@@ -1849,7 +2524,7 @@ function StaffAttendance({ request, shifts, today, branch, canMark, canRemove })
       <div className="portal-card">
         <div className="portal-form portal-admin-form owner-attendance-filters">
           <MembershipDatePicker label="Date" value={day} max={today} today={today} onChange={setDay} allowClear={false} />
-          <label>Branch<select value={branch} disabled><option>{branch}</option></select></label>
+          <label>Branch Admin<select value={branch} disabled><option>{branch}</option></select></label>
           <label>Shift<select value={shift} onChange={(event) => setShift(event.target.value)}>
             <option value="">All shifts</option>
             {shifts.map((name) => <option key={name}>{name}</option>)}
@@ -1864,9 +2539,9 @@ function StaffAttendance({ request, shifts, today, branch, canMark, canRemove })
 }
 
 const staffFieldRules = {
-  name: (value) => !value ? 'Enter the staff member’s full name.' : value.length > 80 ? 'Use up to 80 characters.' : '',
+  name: (value) => !value ? 'Enter the management member’s full name.' : value.length > 80 ? 'Use up to 80 characters.' : '',
   role: (value) => value.length > 80 ? 'Use up to 80 characters for the designation.' : '',
-  email: (value) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || value.length > 254 ? 'Enter a valid staff email address.' : '',
+  email: (value) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || value.length > 254 ? 'Enter a valid management email address.' : '',
   password: (value) => !value.trim() || value.length < 8 || value.length > 128 ? 'Use a password between 8 and 128 characters.' : '',
   phone: (value) => value && !normalizeIndianMobile(value) ? indianMobileMessage : '',
   emergencyContact: (value) => value && !normalizeIndianPhone(value) ? indianPhoneMessage : '',
@@ -1918,6 +2593,20 @@ function StaffPasswordField({ label, savedValue, error, optional = false }) {
   </div>;
 }
 
+const sectionIconKeys = {
+  home: 'home',
+  branches: 'branches',
+  management: 'staff-access',
+  attendance: 'owner-attendance',
+  seats: 'bookings',
+  students: 'students',
+  finance: 'finance',
+  revenue: 'revenue',
+  enquiries: 'enquiries',
+  settings: 'settings',
+  joinQr: 'registration-qr',
+};
+
 function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
   const editor = useRef(null);
   function openEditor(person = null, passwordOnly = false) {
@@ -1926,6 +2615,7 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
     setSavedCredentials(null);
     setFieldErrors({});
     setPermissions(person?.permissions ?? []);
+    setOpenSections(new Set());
     setNotice('');
     setFailure('');
     editor.current.showModal();
@@ -1936,7 +2626,27 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
   const [savedCredentials, setSavedCredentials] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
   const [permissions, setPermissions] = useState([]);
+  const [openSections, setOpenSections] = useState(() => new Set());
   const [notice, setNotice] = useState('');
+  function toggleSectionOpen(key) {
+    setOpenSections((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+  function setSectionAll(section, checked) {
+    const ids = [section.key, ...section.actions.map(([id]) => id)];
+    setPermissions((current) => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return [...next];
+    });
+  }
   function toggle(section, action, checked) {
     setPermissions((current) => {
       const next = new Set(current);
@@ -1990,9 +2700,9 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
       if (values.password) setSavedCredentials({ email, password: values.password });
       else if (form) editor.current.close();
       setDocVersion((current) => current + 1);
-      setNotice(revoked ? 'Staff account deleted.' : values.password
-        ? `Password saved for ${email}. Use it on the staff sign-in page.`
-        : 'Staff access saved.');
+      setNotice(revoked ? 'Management account deleted.' : values.password
+        ? `Password saved for ${email}. Use it on the management sign-in page.`
+        : 'Management access saved.');
       setStaff((current) => {
         const remaining = (current ?? []).filter((entry) => entry.email !== email);
         return revoked ? remaining : [...remaining, person];
@@ -2061,11 +2771,11 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
 
   return <section className="staff-directory" aria-labelledby="attendance-staff-title">
     <header className="staff-directory-heading workspace-heading">
-      <div><h1 id="attendance-staff-title">Staff</h1>
-        {branchStaff && <p>{branchStaff.length} staff {branchStaff.length === 1 ? 'account' : 'accounts'} · {branchCount} assigned {branchCount === 1 ? 'branch' : 'branches'}</p>}</div>
+      <div><h1 id="attendance-staff-title">Management</h1>
+        {branchStaff && <p>{branchStaff.length} management {branchStaff.length === 1 ? 'account' : 'accounts'} · {branchCount} assigned {branchCount === 1 ? 'branch admin' : 'branch admins'}</p>}</div>
       <div className="staff-access-actions">
         <button className="portal-primary" type="button" aria-haspopup="dialog" disabled={working} onClick={() => openEditor()}>
-          <ActionIcon name="add" />Add staff
+          <ActionIcon name="add" />Add management
         </button>
       </div>
     </header>
@@ -2077,11 +2787,12 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
         setChangingPassword(false);
         setEditing(null);
         setPermissions([]);
+        setOpenSections(new Set());
         setFailure('');
         setFieldErrors({});
       }}>
       <header className="dialog-heading"><h2 id="staff-editor-title">{savedCredentials ? 'Password saved'
-        : changingPassword ? 'Change password' : editing ? 'Edit staff access' : 'Add staff'}</h2>
+        : changingPassword ? 'Change password' : editing ? 'Edit management access' : 'Add management'}</h2>
         <DialogClose disabled={working} onClick={() => editor.current.close()} /></header>
 
     {savedCredentials ? <div className="portal-form staff-password-result">
@@ -2102,7 +2813,7 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
       <label>Full name<input name="name" defaultValue={editing?.name} maxLength={80} required {...fieldAttributes('name')} />{fieldError('name')}</label>
       <label>Role / Designation (optional)<input name="role" defaultValue={editing?.role} maxLength={80}
         placeholder="e.g. Manager, Receptionist" {...fieldAttributes('role')} />{fieldError('role')}</label>
-      <label>Assigned branch
+      <label>Assigned branch admin
         <select name="branch" defaultValue={editing ? (editing.branch ?? '') : branchFilter}>
           <option value="">Unassigned</option>
           {[...new Set([...branches, ...(editing?.branch ? [editing.branch] : [])])].map((name) => (
@@ -2110,7 +2821,7 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
           ))}
         </select>
       </label>
-      <label>Staff email<input name="email" type="email" defaultValue={editing?.email} readOnly={!!editing} maxLength={254} required
+      <label>Management email<input name="email" type="email" defaultValue={editing?.email} readOnly={!!editing} maxLength={254} required
         {...fieldAttributes('email')} />{fieldError('email')}</label>
       <StaffPasswordField label={editing ? 'New sign-in password (optional)' : 'Sign-in password'}
         optional={!!editing} error={fieldErrors.password} />
@@ -2149,13 +2860,48 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
           {allPermissionsSelected ? 'Clear all' : 'Select all'}
         </button>
       </div>
-      <div className="staff-form-wide staff-permissions-grid">
-        {staffSections.map((section) => <fieldset className="staff-permissions" key={section.key}>
-          <legend>{section.title}</legend>
-          {[[section.key, 'View ' + section.title.toLowerCase()], ...section.actions].map(([id, label]) =>
-            <label key={id}><input type="checkbox" checked={permissions.includes(id)}
-              onChange={(event) => toggle(section, id, event.target.checked)} />{label}</label>)}
-        </fieldset>)}
+      <div className="staff-form-wide staff-permissions-accordion" role="group" aria-label="Permissions by sidebar section">
+        {staffSections.map((section) => {
+          const sectionIds = [section.key, ...section.actions.map(([id]) => id)];
+          const selectedCount = sectionIds.filter((id) => permissions.includes(id)).length;
+          const allSelected = selectedCount === sectionIds.length;
+          const expanded = openSections.has(section.key);
+          const panelId = `staff-perm-panel-${section.key}`;
+          return <div className={`staff-perm-accordion-item${expanded ? ' is-open' : ''}${selectedCount ? ' has-access' : ''}`} key={section.key}>
+            <button type="button" className="staff-perm-accordion-trigger" aria-expanded={expanded}
+              aria-controls={panelId} onClick={() => toggleSectionOpen(section.key)}>
+              <span className="staff-perm-accordion-label">
+                <span className="staff-perm-accordion-icon" aria-hidden="true">
+                  <PortalIcon name={sectionIconKeys[section.key] ?? 'home'} />
+                </span>
+                <strong>{section.title}</strong>
+              </span>
+              <span className="staff-perm-accordion-meta">
+                <span className="staff-perm-accordion-count">
+                  {selectedCount === 0 ? 'Off' : allSelected ? 'All' : `${selectedCount}/${sectionIds.length}`}
+                </span>
+                <svg className="staff-perm-accordion-chevron" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"
+                  fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </span>
+            </button>
+            {expanded && <div id={panelId} className="staff-perm-accordion-body">
+              {section.actions.length > 0 && <div className="staff-perm-accordion-toolbar">
+                <span>{selectedCount} of {sectionIds.length} enabled</span>
+                <button type="button" className="staff-perm-section-toggle"
+                  onClick={() => setSectionAll(section, !allSelected)}>
+                  {allSelected ? 'Clear section' : 'Select section'}
+                </button>
+              </div>}
+              <div className="staff-perm-accordion-options">
+                {[[section.key, 'View ' + section.title.toLowerCase()], ...section.actions].map(([id, label]) =>
+                  <label key={id}><input type="checkbox" checked={permissions.includes(id)}
+                    onChange={(event) => toggle(section, id, event.target.checked)} /><span>{label}</span></label>)}
+              </div>
+            </div>}
+          </div>;
+        })}
       </div>
       {failure && <p className="portal-alert" role="alert">{failure}</p>}
       <div className="staff-access-actions staff-form-wide">
@@ -2166,10 +2912,10 @@ function AttendanceStaffAccess({ request, branchFilter, branches = [] }) {
     </dialog>
     {notice && <p role="status" className="portal-message">{notice}</p>}
     {failure && <p className="portal-alert" role="alert">{failure}</p>}
-    {!staff && !failure && <p className="portal-muted" role="status">Loading staff access…</p>}
+    {!staff && !failure && <p className="portal-muted" role="status">Loading management access…</p>}
     {branchStaff && <StaffRoster key={branchFilter} staff={branchStaff} branch={branchFilter} labels={labels} working={working}
       onEdit={openEditor} onPassword={(person) => openEditor(person, true)} onDelete={(email) => {
-        if (window.confirm(`Delete the staff account for ${email}?`)) save({ email, revoke: true });
+        if (window.confirm(`Delete the management account for ${email}?`)) save({ email, revoke: true });
       }} />}
   </section>;
 }
@@ -2198,16 +2944,16 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
 
   return <section className="staff-roster" aria-labelledby="staff-list-title">
     <header>
-      <h2 id="staff-list-title">Staff directory</h2>
+      <h2 id="staff-list-title">Management directory</h2>
       {staff.length > 0 && <div className="staff-roster-controls">
         <button type="button" className="staff-filter-trigger" popoverTarget={filterId}
-          aria-label={`Filter staff, ${selected.size ? `${selected.size} selected` : 'all staff'}`}>
-          {selected.size ? `${selected.size} selected` : 'All staff'}
+          aria-label={`Filter management, ${selected.size ? `${selected.size} selected` : 'all management'}`}>
+          {selected.size ? `${selected.size} selected` : 'All management'}
         </button>
-        <div id={filterId} className="staff-filter" popover="auto" aria-label="Filter staff">
+        <div id={filterId} className="staff-filter" popover="auto" aria-label="Filter management">
           <button type="button" className="staff-filter-all" aria-pressed={!selected.size}
-            onClick={() => setCheckedEmails([])}>All staff</button>
-          <fieldset aria-label="Staff members">
+            onClick={() => setCheckedEmails([])}>All management</button>
+          <fieldset aria-label="Management members">
             {staff.map(({ email, name, branch: assignedBranch }) => <label key={email}>
               <input type="checkbox" checked={selected.has(email)}
                 onChange={(event) => toggleStaff(email, event.target.checked)} />
@@ -2216,17 +2962,17 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
           </fieldset>
         </div>
         <div className="workspace-search"><ActionIcon name="search" />
-          <input type="search" aria-label="Search staff by name, email, mobile or branch" placeholder="Search staff"
+          <input type="search" aria-label="Search management by name, email, mobile or branch admin" placeholder="Search management"
             value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
       </div>}
     </header>
     {!visible.length ? <div className="staff-empty" role="status">
-      <p>{staff.length ? 'No staff match your filters.' : branch ? 'No staff assigned to this branch.' : 'Add your first staff member to assign branch access.'}</p>
+      <p>{staff.length ? 'No management matches your filters.' : branch ? 'No management assigned to this branch admin.' : 'Add your first management member to assign branch admin access.'}</p>
       {staff.length > 0 && <button type="button" className="portal-secondary" onClick={() => { setSearch(''); setCheckedEmails([]); }}>Clear filters</button>}
     </div> :
-      <div className="staff-table-wrap" tabIndex={0} role="region" aria-label="Staff roster">
-        <table><thead><tr><th scope="col">Staff member</th><th scope="col">Mobile</th><th scope="col">Branch</th>
+      <div className="staff-table-wrap" tabIndex={0} role="region" aria-label="Management roster">
+        <table><thead><tr><th scope="col">Management member</th><th scope="col">Mobile</th><th scope="col">Branch Admin</th>
           <th scope="col">Permissions</th><th scope="col">Actions</th></tr></thead>
         <tbody>{visible.map((person) => {
           const { email, name, phone, role, branch: assignedBranch, permissions: assigned = [] } = person;
@@ -2236,7 +2982,7 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
               <div><strong>{name || email}</strong>{name && <small>{email}{role ? ` · ${role}` : ''}</small>}</div>
             </div></td>
             <td data-label="Mobile">{phone ? `+91 ${phone}` : '—'}</td>
-            <td data-label="Branch">{assignedBranch || <span className="portal-student-status portal-student-status--pending">Unassigned</span>}</td>
+            <td data-label="Branch Admin">{assignedBranch || <span className="portal-student-status portal-student-status--pending">Unassigned</span>}</td>
             <td data-label="Permissions">
               <button type="button" className="portal-secondary staff-permissions-trigger" aria-haspopup="dialog"
                 title={`View permissions for ${name || email}`}
@@ -2247,12 +2993,12 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
               </button>
             </td>
             <td><div className="staff-access-actions staff-roster-actions">
-              <button type="button" className="portal-secondary" disabled={working} aria-haspopup="dialog" title="Edit staff"
-                aria-label={`Edit staff details for ${name || email}`} onClick={() => onEdit(person)}><ActionIcon name="edit" /></button>
+              <button type="button" className="portal-secondary" disabled={working} aria-haspopup="dialog" title="Edit management"
+                aria-label={`Edit management details for ${name || email}`} onClick={() => onEdit(person)}><ActionIcon name="edit" /></button>
               <button type="button" className="portal-secondary" disabled={working} aria-haspopup="dialog" title="Change password"
                 aria-label={`Change password for ${name || email}`} onClick={() => onPassword(person)}><ActionIcon name="key" /></button>
-              <button type="button" className="portal-secondary ui-danger" disabled={working} title="Delete staff"
-                aria-label={`Delete staff account for ${name || email}`} onClick={() => onDelete(email)}><ActionIcon name="delete" /></button>
+              <button type="button" className="portal-secondary ui-danger" disabled={working} title="Delete management"
+                aria-label={`Delete management account for ${name || email}`} onClick={() => onDelete(email)}><ActionIcon name="delete" /></button>
             </div></td>
           </tr>;
         })}</tbody>
@@ -2352,7 +3098,7 @@ function AttendanceRoster({ request, selection, query, canMark, canRemove }) {
       {!students && (failure
         ? <button className="portal-secondary" type="button" onClick={() => { setFailure(''); setReload((value) => value + 1); }}>Retry</button>
         : <p className="portal-muted" role="status">Loading students…</p>)}
-      {students?.length === 0 && <p className="portal-muted" role="status">No students assigned for this date, branch and shift.</p>}
+      {students?.length === 0 && <p className="portal-muted" role="status">No students assigned for this date, branch admin and shift.</p>}
       {students && <dl className="attendance-roster-summary">
         <div><dt>Total students</dt><dd>{students.length}</dd></div>
         <div><dt>Present</dt><dd>{presentCount}</dd></div>
@@ -2413,7 +3159,7 @@ function sameSeatAssignment(first, second) {
     (first.floor ?? defaultSeatFloor) === (second.floor ?? defaultSeatFloor);
 }
 
-function StudentIntake({ request, onCreated, branch }) {
+function StudentIntake({ request, onCreated, branch, branches = [], registrationSettings }) {
   const dialog = useRef(null);
   const [mode, setMode] = useState('manual');
   const [working, setWorking] = useState(false);
@@ -2434,40 +3180,41 @@ function StudentIntake({ request, onCreated, branch }) {
     let count = 0;
     const issues = [];
     try {
-      const rows = mode === 'manual'
-        ? [{
-          name: form.get('name'),
-          email: form.get('email'),
-          phone: form.get('phone'),
-          aadhaarPhoto: form.get('aadhaarPhoto')?.size ? await photoData(form.get('aadhaarPhoto'), 1024) : undefined,
-          panPhoto: form.get('panPhoto')?.size ? await photoData(form.get('panPhoto'), 1024) : undefined,
-        }]
-        : await parseStudentImport(form.get('file'));
-      const records = [];
-      for (const row of rows) {
-        const phone = normalizeIndianMobile(row.phone);
-        if (row.phone.trim() && !phone) {
-          issues.push(mode === 'manual' ? indianMobileMessage : `Row ${row.row}: ${indianMobileMessage}`);
-        } else {
-          records.push({ ...row, phone });
-        }
-      }
-      for (let offset = 0; offset < records.length; offset += 100) {
-        const batch = records.slice(offset, offset + 100);
+      if (mode === 'manual') {
+        const payload = await collectRegistrationPayload(form, registrationSettings);
         const { created, skipped } = await request('owner/students/create', {
           ...(branch && { branch }),
-          students: batch.map(({ name, email, phone, aadhaarPhoto, panPhoto }) => ({
-            name: name.slice(0, 81),
-            email: email.slice(0, 255),
-            phone,
-            ...(aadhaarPhoto && { aadhaarPhoto }),
-            ...(panPhoto && { panPhoto }),
-          })),
+          enforceRegistration: true,
+          students: [payload],
         });
         if (created.length) onCreated(created);
         count += created.length;
-        issues.push(...skipped.map(({ index, reason }) => mode === 'manual'
-          ? reason : `Row ${batch[index].row}: ${reason}`));
+        issues.push(...skipped.map(({ reason }) => reason));
+      } else {
+        const rows = await parseStudentImport(form.get('file'));
+        const records = [];
+        for (const row of rows) {
+          const phone = normalizeIndianMobile(row.phone);
+          if (row.phone.trim() && !phone) {
+            issues.push(`Row ${row.row}: ${indianMobileMessage}`);
+          } else {
+            records.push({ ...row, phone });
+          }
+        }
+        for (let offset = 0; offset < records.length; offset += 100) {
+          const batch = records.slice(offset, offset + 100);
+          const { created, skipped } = await request('owner/students/create', {
+            ...(branch && { branch }),
+            students: batch.map(({ name, email, phone }) => ({
+              name: name.slice(0, 81),
+              email: email.slice(0, 255),
+              phone,
+            })),
+          });
+          if (created.length) onCreated(created);
+          count += created.length;
+          issues.push(...skipped.map(({ index, reason }) => `Row ${batch[index].row}: ${reason}`));
+        }
       }
       if (!issues.length) formElement.reset();
       setResult({ count, issues });
@@ -2481,21 +3228,17 @@ function StudentIntake({ request, onCreated, branch }) {
   return <div className="student-intake-actions">
     <button type="button" className="portal-primary" onClick={() => open('manual')}><ActionIcon name="add" />Add student</button>
     <button type="button" className="portal-secondary" onClick={() => open('import')}><ActionIcon name="import" />Import students</button>
-    <a className="student-add-link" href="#registration-qr"><ActionIcon name="invite" />Registration QR</a>
-    <dialog ref={dialog} className="portal-card student-action-dialog" aria-labelledby="student-intake-title"
+    <dialog ref={dialog} className={`portal-card student-action-dialog${mode === 'manual' ? ' student-registration-dialog--wide' : ''}`}
+      aria-labelledby="student-intake-title"
       onCancel={(event) => { if (working) event.preventDefault(); }}>
       <div className="portal-section-heading">
         <h2 id="student-intake-title">{mode === 'manual' ? 'Add student' : 'Import students'}</h2>
         <DialogClose onClick={() => dialog.current.close()} disabled={working} />
       </div>
       <form key={mode} className="portal-form" onSubmit={submit}>
-        {mode === 'manual' ? <>
-          <label>Full name<input name="name" maxLength={80} required /></label>
-          <label>Google email<input name="email" type="email" maxLength={254} required /></label>
-          <PhoneField label="Mobile number (optional)" name="phone" />
-          <label>Aadhaar card photo (optional)<input name="aadhaarPhoto" type="file" accept={photoFileTypes} /></label>
-          <label>PAN card photo (optional)<input name="panPhoto" type="file" accept={photoFileTypes} /></label>
-        </> : <label>CSV or Excel (.xlsx) file<input name="file" type="file" accept=".csv,.xlsx" required />
+        {mode === 'manual' ? (
+          <RegistrationFormBody settings={registrationSettings} branches={branches} defaultBranch={branch} optionalUploads />
+        ) : <label>CSV or Excel (.xlsx) file<input name="file" type="file" accept=".csv,.xlsx" required />
           <small>Use Name and Email columns. Phone is optional. For Excel, use the first worksheet.</small>
         </label>}
         <button className="portal-primary" disabled={working}>{working ? 'Saving…' : mode === 'manual' ? 'Save student' : 'Import file'}</button>
@@ -2510,29 +3253,77 @@ function StudentIntake({ request, onCreated, branch }) {
   </div>;
 }
 
-function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftDefaults, whatsapp, paymentFocus, selectedId, setSelectedId, today,
-  working, failure, handle, request, onCreated, updateStudent, onDeleted, registeredBranches, recordReceipt, setMessage, renewalMonths, renewalFocus, onRenewalOpened }) {
+function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftDefaults, whatsapp, studentFocus, onStudentFocused, selectedId, setSelectedId, today,
+  working, failure, handle, request, onCreated, updateStudent, onDeleted, registeredBranches, recordReceipt, setMessage, renewalMonths, renewalPrices = {}, renewalFocus, onRenewalOpened,
+  registrationSettings }) {
   const [query, setQuery] = useState('');
   const newSince = new Date(Date.parse(today) - 6 * dayMs).toISOString().slice(0, 10);
   const [status, setStatus] = useState('all');
-  const grid = useRef(null);
-  const detail = useRef(null);
-  const pendingCount = students.filter(({ assignment }) => !assignment).length;
-  const activeCount = students.filter(({ assignment }) => activeMembership(assignment, today)).length;
-  const endingCount = students.filter(({ assignment }) => endingMembership(assignment, today)).length;
-  const dueCount = students.filter((student) => outstandingFee(student, today) > 0).length;
-  const vacatedCount = students.filter(({ assignment }) => studentStatus(assignment) === 'vacated').length;
+  const [shiftFilter, setShiftFilter] = useState('all');
+  const [showAllBranchRequests, setShowAllBranchRequests] = useState(false);
+  const [detailStudentId, setDetailStudentId] = useState('');
+  const [detailInitialView, setDetailInitialView] = useState('view');
+  const [paymentStudentId, setPaymentStudentId] = useState('');
+  const [paymentInitialStatus, setPaymentInitialStatus] = useState('');
+  const [openPaymentMenuId, setOpenPaymentMenuId] = useState('');
+  const [quickActionBusyId, setQuickActionBusyId] = useState('');
+  const [quickPreview, setQuickPreview] = useState(null);
+  const [quickQrBusy, setQuickQrBusy] = useState(false);
+  const [quickQrError, setQuickQrError] = useState('');
+  const [quickQrCopied, setQuickQrCopied] = useState(false);
+  const [expandedIds, setExpandedIds] = useState(() => new Set());
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const detailDialog = useRef(null);
+  const paymentDialog = useRef(null);
+  const quickPreviewDialog = useRef(null);
+  const requestsDialog = useRef(null);
+
+  const orderedShifts = sortShifts(shifts);
+  const allPendingRequests = allStudents.filter(({ assignment }) => !assignment);
+  const branchPendingRequests = allPendingRequests.filter(({ intakeBranch }) =>
+    !branch || !intakeBranch || intakeBranch.toLowerCase() === branch.toLowerCase());
+  const otherBranchPendingCount = allPendingRequests.length - branchPendingRequests.length;
+  const pendingRequests = showAllBranchRequests ? allPendingRequests : branchPendingRequests;
+  const assignedStudents = students.filter(({ assignment }) => Boolean(assignment)).map((student) => {
+    const { assignment, subscriptions = [] } = student;
+    if (studentStatus(assignment) !== 'approved') return student;
+    const primary = subscriptions.find((term) => activeMembership(term, today))
+      ?? subscriptions.find((term) => term.isCurrentAssignment);
+    if (!primary) return student;
+    return {
+      ...student,
+      assignment: primary,
+      membershipPayment: primary,
+      membershipPaid: primary.paid,
+      otherSubs: subscriptions.filter((term) => term !== primary),
+    };
+  });
+  const activeCount = assignedStudents.filter(({ assignment }) => activeMembership(assignment, today)).length;
+  const endingCount = assignedStudents.filter(({ assignment }) => endingMembership(assignment, today)).length;
+  const dueCount = assignedStudents.filter((student) => outstandingFee(student, today) > 0).length;
+  const vacatedCount = assignedStudents.filter(({ assignment }) => studentStatus(assignment) === 'vacated').length;
+
   const filterTabs = [
-    ['all', 'All', students.length],
+    ['all', 'All', assignedStudents.length],
     ['active', 'Active', activeCount],
     ['ending', 'Ending', endingCount],
     ['due', 'Fee due', dueCount],
-    ['pending', 'Pending', pendingCount],
     ['vacated', 'Unassigned', vacatedCount],
   ];
+
+  const shiftCount = (shiftName) => assignedStudents.filter(({ assignment }) =>
+    assignment && assignment.state !== 'vacated' && assignment.shift === shiftName).length;
+
   const search = query.trim().toLowerCase();
-  const visible = students.filter((student) => {
+  const visible = assignedStudents.filter((student) => {
     const { name, email, phone, assignment } = student;
+    if (shiftFilter !== 'all') {
+      if (shiftFilter === 'unassigned') {
+        if (assignment?.state !== 'vacated') return false;
+      } else if (!assignment || assignment.state === 'vacated' || assignment.shift !== shiftFilter) {
+        return false;
+      }
+    }
     const filters = {
       all: true,
       active: activeMembership(assignment, today),
@@ -2541,31 +3332,484 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
       new: student.createdAt?.slice(0, 10) >= newSince,
       [studentStatus(assignment)]: true,
     };
-    return filters[status] && [name, email, phone, assignment?.seat].some((value) => value?.toLowerCase().includes(search));
+    return filters[status] && [name, email, phone, assignment?.seat].some((value) => String(value ?? '').toLowerCase().includes(search));
   });
-  const selected = visible.find(({ _id }) => _id === selectedId) ?? visible[0];
-  const selectedStudentId = selected?._id;
+
+  const detailStudent = allStudents.find(({ _id }) => _id === detailStudentId) ?? null;
+  const paymentStudent = allStudents.find(({ _id }) => _id === paymentStudentId) ?? null;
 
   useEffect(() => {
-    if (paymentFocus && selectedStudentId === paymentFocus) {
-      detail.current?.querySelector('#student-payments-panel')?.scrollIntoView({ block: 'start' });
+    if (detailStudent && detailDialog.current && !detailDialog.current.open) {
+      detailDialog.current.showModal();
+    } else if (!detailStudent && detailDialog.current?.open) {
+      detailDialog.current.close();
     }
-  }, [paymentFocus, selectedStudentId]);
+  }, [detailStudent]);
+
+  const isQuickStatusChange = Boolean(paymentStudent && (paymentInitialStatus === 'paid' || paymentInitialStatus === 'pending'));
+
+  useEffect(() => {
+    if (paymentStudent && !isQuickStatusChange && paymentDialog.current && !paymentDialog.current.open) {
+      paymentDialog.current.showModal();
+    } else if ((!paymentStudent || isQuickStatusChange) && paymentDialog.current?.open) {
+      paymentDialog.current.close();
+    }
+  }, [paymentStudent, isQuickStatusChange]);
+
+  useEffect(() => {
+    if (requestsOpen && requestsDialog.current && !requestsDialog.current.open) {
+      requestsDialog.current.showModal();
+    } else if (!requestsOpen && requestsDialog.current?.open) {
+      requestsDialog.current.close();
+    }
+  }, [requestsOpen]);
+
+  const focusedRow = useRef(null);
+  useEffect(() => {
+    if (!studentFocus || !focusedRow.current) return;
+    focusedRow.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    onStudentFocused();
+  }, [studentFocus, onStudentFocused]);
+
+  useEffect(() => {
+    if (renewalFocus) {
+      setSelectedId(renewalFocus);
+      setDetailInitialView('renew');
+      setDetailStudentId(renewalFocus);
+      onRenewalOpened?.();
+    }
+  }, [renewalFocus]);
+
+  function openDetail(id, view = 'view') {
+    setSelectedId(id);
+    setDetailInitialView(view);
+    setDetailStudentId(id);
+  }
+
+  function openPayment(id, initialStatus = '') {
+    setOpenPaymentMenuId('');
+    setSelectedId(id);
+    setPaymentInitialStatus(initialStatus);
+    setPaymentStudentId(id);
+  }
+
+  useEffect(() => {
+    if (quickPreview?.url && quickPreview.type === 'receipt') {
+      return () => URL.revokeObjectURL(quickPreview.url);
+    }
+  }, [quickPreview]);
+
+  useEffect(() => {
+    const dialog = quickPreviewDialog.current;
+    if (!dialog) return;
+    if (quickPreview && !dialog.open) dialog.showModal();
+    else if (!quickPreview && dialog.open) dialog.close();
+  }, [quickPreview]);
+
+  async function downloadReceiptForStudent(student) {
+    if (quickActionBusyId) return;
+    setQuickActionBusyId(student._id);
+    try {
+      const data = await request('owner/students/' + student._id + '/payment-requests');
+      const receipts = (data?.receipts ?? []).filter((r) => r.amountPaise > 0 && r.date);
+      const { assignment, membershipPayment } = student;
+      const receipt = receipts.find((r) => r.membership
+        ? r.membership.validFrom === assignment.validFrom && r.membership.validUntil === assignment.validUntil
+        : r.date >= assignment.validFrom && r.date <= assignment.validUntil);
+      if (!receipt) {
+        setMessage('No receipt found for this student yet.');
+        return;
+      }
+      const meta = receiptMeta(receipt, student.name, data?.phone ?? student.phone, assignment, membershipPayment?.balancePaise, {
+        studentMeta: data?.studentDetails ?? { _id: student._id, email: student.email, phone: student.phone, address: student.address, createdAt: student.createdAt },
+        branchDetails: data?.branchDetails,
+        totalFeePaise: membershipPayment?.feePaise,
+        paidTotalPaise: membershipPayment?.receivedPaise,
+      });
+      const pdf = await createReceiptPdf('Payment receipt', [], meta);
+      const safeName = student.name?.trim().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60) || 'student';
+      const filename = `${safeName}-receipt-${receipt.date}-${String(receipt._id).slice(-8)}.pdf`;
+      const file = new File([pdf], filename, { type: 'application/pdf' });
+      const messageText = [
+        'Vision Space · Payment receipt',
+        `Student: ${student.name}`,
+        `Receipt No: ${String(receipt._id).slice(-8).toUpperCase()}`,
+        `Date: ${formatDate(receipt.date)}`,
+        `Amount received: ${amountLabel(receipt.amountPaise)}`,
+        `Payment mode: ${receipt.accountName || receipt.method || '—'}`,
+      ].join('\n');
+      setQuickPreview({
+        type: 'receipt',
+        studentName: student.name,
+        phone: data?.phone ?? student.phone ?? '',
+        url: URL.createObjectURL(file),
+        filename,
+        file,
+        message: messageText,
+      });
+    } catch {
+      openPayment(student._id, '');
+    } finally {
+      setQuickActionBusyId('');
+    }
+  }
+
+  function makeLocalUpiUrl(upiId, amountPaise) {
+    const params = new URLSearchParams({
+      pa: upiId,
+      pn: 'Vision Space',
+      tn: 'Vision Space library fee',
+      am: (amountPaise / 100).toFixed(2),
+      cu: 'INR',
+    });
+    return 'upi://pay?' + params.toString();
+  }
+
+  async function buildQrPreviewData(student, data, pendingQr, overrideUpiId = '', overrideAmountPaise = null) {
+    const assignedFeePaise = student.assignment?.feePaise ?? 0;
+    const balancePaise = student.membershipPayment?.balancePaise;
+    const duePaise = (balancePaise != null && balancePaise > 0) ? balancePaise : 0;
+    const suggestedPaise = duePaise > 0 ? duePaise : assignedFeePaise;
+    const upiId = overrideUpiId || (pendingQr?.upiUrl
+      ? new URL(pendingQr.upiUrl).searchParams.get('pa') || ''
+      : data?.defaultUpiId || '');
+    const amountPaise = overrideAmountPaise != null ? overrideAmountPaise : (pendingQr?.amountPaise ?? suggestedPaise);
+    const amountValue = amountPaise > 0 ? (amountPaise / 100).toFixed(2) : '';
+    const accounts = data?.accounts ?? [];
+    const previousId = pendingQr?.accountId;
+    const legacyMethod = previousId === 'default:Bank transfer' ? 'Bank transfer' : 'UPI';
+    const firstUpiAccount = accounts.find(({ method }) => method === 'UPI' || method === 'Bank transfer')?.id;
+    const accountId = ['default:UPI', 'default:Bank transfer'].includes(previousId)
+      ? accounts.find(({ id, method }) => id.startsWith('default:') && method === legacyMethod)?.id
+      : previousId ?? data?.accountId ?? firstUpiAccount;
+    const upiUrl = pendingQr?.upiUrl && !overrideUpiId && overrideAmountPaise == null
+      ? pendingQr.upiUrl
+      : (upiId && amountPaise > 0 ? makeLocalUpiUrl(upiId, amountPaise) : '');
+    const qrSrc = upiUrl ? await (async () => {
+      const { default: qrcode } = await import('qrcode-generator');
+      const code = qrcode(0, 'M');
+      code.addData(upiUrl);
+      code.make();
+      return code.createDataURL(6, 20);
+    })() : '';
+    const safeName = student.name?.trim().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60) || 'student';
+    const studentUrl = data?.studentUrl;
+    let shareableUrl = false;
+    try {
+      shareableUrl = Boolean(studentUrl && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(studentUrl).hostname));
+    } catch { shareableUrl = false; }
+    const messageText = amountPaise > 0
+      ? `Your Vision Space library fee payment request is for ${amountLabel(amountPaise)}.${upiId ? `\nUPI ID: ${upiId}` : ''}${
+        shareableUrl ? `\nOpen Payments to view your QR: ${studentUrl}` : ''}`
+      : 'Please complete your Vision Space library fee payment.';
+    return {
+      type: 'qr',
+      studentId: student._id,
+      studentName: student.name,
+      student,
+      phone: data?.phone ?? student.phone ?? '',
+      url: qrSrc,
+      upiUrl,
+      filename: `${safeName}-payment-qr.gif`,
+      requestId: pendingQr?._id ?? '',
+      upiId,
+      accountId: accountId ?? '',
+      accounts,
+      amountValue,
+      amountText: amountPaise > 0 ? amountLabel(amountPaise) : '',
+      duePaise,
+      assignedFeePaise,
+      studentUrl,
+      defaultUpiId: data?.defaultUpiId ?? '',
+      message: messageText,
+    };
+  }
+
+  async function downloadPaymentQrForStudent(student) {
+    if (quickActionBusyId) return;
+    setQuickActionBusyId(student._id);
+    setQuickQrError('');
+    try {
+      const endpoint = 'owner/students/' + student._id + '/payment-requests';
+      const data = await request(endpoint);
+      const pendingQr = (data?.requests ?? []).find((r) => r.status === 'pending' && r.upiUrl) ?? null;
+      setQuickPreview(await buildQrPreviewData(student, data, pendingQr));
+    } catch {
+      setQuickPreview(await buildQrPreviewData(student, { phone: student.phone ?? '' }, null));
+    } finally {
+      setQuickActionBusyId('');
+    }
+  }
+
+  function makeQrPngBlobPromise(upiUrl) {
+    return import('qrcode-generator').then(({ default: qrcode }) => new Promise((resolve, reject) => {
+      try {
+        const code = qrcode(0, 'M');
+        code.addData(upiUrl);
+        code.make();
+        const count = code.getModuleCount();
+        const quiet = 4;
+        const cell = 10;
+        const size = (count + quiet * 2) * cell;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = '#000000';
+        for (let r = 0; r < count; r++) {
+          for (let c = 0; c < count; c++) {
+            if (code.isDark(r, c)) {
+              ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+            }
+          }
+        }
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('QR export failed'))), 'image/png');
+      } catch (err) {
+        reject(err);
+      }
+    }));
+  }
+
+  function copyQrImageNow(upiUrl) {
+    if (!upiUrl || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      return Promise.resolve(false);
+    }
+    try {
+      // Pass the PNG blob promise synchronously to preserve Chrome's user gesture!
+      return navigator.clipboard.write([new ClipboardItem({ 'image/png': makeQrPngBlobPromise(upiUrl) })])
+        .then(() => true)
+        .catch(() => false);
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
+
+  async function handleCopyQr() {
+    if (!quickPreview?.upiUrl) return;
+    const ok = await copyQrImageNow(quickPreview.upiUrl);
+    if (ok) {
+      setQuickQrCopied(true);
+      setMessage('QR image copied! Press Ctrl+V in WhatsApp to paste.');
+      setTimeout(() => setQuickQrCopied(false), 2500);
+    } else {
+      setQuickQrError('Clipboard blocked — use Download QR and attach it in WhatsApp.');
+    }
+  }
+
+  async function buildQuickQrPdfBlob() {
+    if (!quickPreview?.url) return null;
+    const student = quickPreview.student;
+    const amountPaise = Math.round((Number(quickPreview.amountValue) || 0) * 100);
+    return createPaymentQrPdf({
+      studentName: quickPreview.studentName,
+      phone: quickPreview.phone,
+      upiId: quickPreview.upiId,
+      amountPaise,
+      qrDataUrl: quickPreview.url,
+      seat: student?.assignment?.seat || '',
+      shift: student?.assignment?.shift ? shiftDisplayName(student.assignment.shift) : '',
+      branchName: student?.assignment?.branch || '',
+    });
+  }
+
+  async function handleDownloadQrPdf() {
+    if (!quickPreview?.url || quickQrBusy) return;
+    setQuickQrBusy(true);
+    setQuickQrError('');
+    try {
+      const pdf = await buildQuickQrPdfBlob();
+      if (!pdf) return;
+      const url = URL.createObjectURL(pdf);
+      const safeName = quickPreview.studentName?.trim().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60) || 'student';
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${safeName}-payment-qr.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setMessage('Payment QR PDF downloaded! WhatsApp mein attach karke send karo.');
+    } catch {
+      setQuickQrError('Could not generate Payment QR PDF.');
+    } finally {
+      setQuickQrBusy(false);
+    }
+  }
+
+  async function handleOpenQrPdf() {
+    if (!quickPreview?.url || quickQrBusy) return;
+    setQuickQrBusy(true);
+    setQuickQrError('');
+    try {
+      const pdf = await buildQuickQrPdfBlob();
+      if (!pdf) return;
+      const url = URL.createObjectURL(pdf);
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      setQuickQrError('Could not open Payment QR PDF.');
+    } finally {
+      setQuickQrBusy(false);
+    }
+  }
+
+  async function shareQrOnWhatsApp(event) {
+    event.preventDefault();
+    if (!quickPreview?.upiUrl) return;
+    const copyPromise = copyQrImageNow(quickPreview.upiUrl);
+    const copied = await copyPromise;
+    window.open(whatsappLink(quickPreview.message, quickPreview.phone), '_blank', 'noopener,noreferrer');
+    if (copied) {
+      setQuickQrCopied(true);
+      setMessage('QR copied! WhatsApp mein Ctrl+V dabao aur Enter press karo.');
+      setTimeout(() => setQuickQrCopied(false), 2500);
+    } else {
+      const link = document.createElement('a');
+      link.href = quickPreview.url;
+      link.download = quickPreview.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setMessage('QR downloaded! Drag or attach it into the WhatsApp chat.');
+    }
+  }
+
+  function toggleExpandRow(student) {
+    const { _id } = student;
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(_id)) next.delete(_id);
+      else next.add(_id);
+      return next;
+    });
+  }
+
+  async function saveQuickQr(event) {
+    event.preventDefault();
+    if (!quickPreview || quickPreview.type !== 'qr' || quickQrBusy) return;
+    const form = new FormData(event.currentTarget);
+    const upiId = String(form.get('upiId') ?? '').trim();
+    const amountStr = String(form.get('amount') ?? '').trim();
+    const amountNum = Number(amountStr);
+    if (!/^[^@\s]+@[^@\s]+$/.test(upiId)) {
+      setQuickQrError('Enter a valid UPI ID (e.g. name@bank).');
+      return;
+    }
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      setQuickQrError('Enter a valid amount above 0.');
+      return;
+    }
+    const amountPaise = Math.round(amountNum * 100);
+    setQuickQrBusy(true);
+    setQuickQrError('');
+    let savedRequest = null;
+    try {
+      if (quickPreview.accountId && quickPreview.duePaise > 0 && amountPaise <= quickPreview.duePaise) {
+        const endpoint = 'owner/students/' + quickPreview.studentId + '/payment-requests';
+        const result = await request(endpoint, {
+          upiId,
+          amount: (amountPaise / 100).toFixed(2),
+          accountId: quickPreview.accountId,
+          ...(quickPreview.requestId ? { replaceId: quickPreview.requestId } : {}),
+        });
+        savedRequest = result?.paymentRequest ?? null;
+      }
+    } catch {
+      // Fall back to direct scannable UPI QR preview without blocking generation.
+    }
+    try {
+      const nextPreview = await buildQrPreviewData(
+        quickPreview.student,
+        {
+          phone: quickPreview.phone,
+          studentUrl: quickPreview.studentUrl,
+          defaultUpiId: quickPreview.defaultUpiId,
+          accounts: quickPreview.accounts,
+          accountId: quickPreview.accountId,
+        },
+        savedRequest,
+        savedRequest ? '' : upiId,
+        savedRequest ? null : amountPaise,
+      );
+      setQuickPreview(nextPreview);
+      setMessage('Payment QR generated.');
+    } catch (error) {
+      setQuickQrError(error.message || 'Could not generate payment QR.');
+    } finally {
+      setQuickQrBusy(false);
+    }
+  }
+
+  async function cancelQuickQr() {
+    if (!quickPreview?.requestId || quickQrBusy) return;
+    setQuickQrBusy(true);
+    setQuickQrError('');
+    try {
+      await request(`owner/students/${quickPreview.studentId}/payment-requests/${quickPreview.requestId}/status`, {
+        status: 'cancelled',
+      });
+      const nextPreview = await buildQrPreviewData(
+        quickPreview.student,
+        { phone: quickPreview.phone, studentUrl: quickPreview.studentUrl, defaultUpiId: quickPreview.defaultUpiId },
+        null,
+      );
+      setQuickPreview(nextPreview);
+      setMessage('Payment QR cancelled.');
+    } catch (error) {
+      setQuickQrError(error.message || 'Could not cancel payment QR.');
+    } finally {
+      setQuickQrBusy(false);
+    }
+  }
 
   return (
-    <section id="students" className="student-workspace" aria-labelledby="student-workspace-title">
+    <section id="students" className="student-workspace student-mgmt-workspace" aria-labelledby="student-workspace-title">
       <header className="student-workspace-title workspace-heading">
         <div>
-          <h2 id="student-workspace-title">Students</h2>
-          <p className="portal-muted">{students.length} studying with you</p>
+          <h2 id="student-workspace-title">Student Management</h2>
+          <p className="portal-muted">
+            {assignedStudents.length} assigned · {branchPendingRequests.length} pending {branchPendingRequests.length === 1 ? 'request' : 'requests'}
+            {otherBranchPendingCount > 0 && ` (+${otherBranchPendingCount} other branch)`}
+          </p>
         </div>
-        <StudentIntake request={request} onCreated={onCreated} branch={branch} />
+        <div className="student-mgmt-header-actions">
+          <button type="button"
+            className={`portal-secondary student-requests-trigger${allPendingRequests.length ? ' student-requests-trigger--active' : ''}`}
+            onClick={() => setRequestsOpen(true)}>
+            Requests <span className="student-requests-badge">{branchPendingRequests.length}</span>
+          </button>
+          <StudentIntake request={request} onCreated={onCreated} branch={branch}
+            branches={registeredBranches} registrationSettings={registrationSettings} />
+        </div>
       </header>
+
+      <div className="student-mgmt-shift-tabs" role="tablist" aria-label="Filter students by shift">
+        <button type="button" role="tab" aria-selected={shiftFilter === 'all'}
+          className="student-mgmt-shift-tab" onClick={() => setShiftFilter('all')}>
+          All Shifts ({assignedStudents.length})
+        </button>
+        {orderedShifts.map((shiftName) => (
+          <button key={shiftName} type="button" role="tab" aria-selected={shiftFilter === shiftName}
+            className="student-mgmt-shift-tab" onClick={() => setShiftFilter(shiftName)}>
+            <span className="shift-dot" data-shift-color={shiftColorKey(shiftName)} aria-hidden="true" />
+            {shiftDisplayName(shiftName)} ({shiftCount(shiftName)})
+          </button>
+        ))}
+        {vacatedCount > 0 && (
+          <button type="button" role="tab" aria-selected={shiftFilter === 'unassigned'}
+            className="student-mgmt-shift-tab" onClick={() => setShiftFilter('unassigned')}>
+            Unassigned ({vacatedCount})
+          </button>
+        )}
+      </div>
+
       <div className="student-directory-toolbar">
         <div className="portal-form student-directory-search">
           <label className="workspace-search" aria-label="Search students">
             <ActionIcon name="search" />
-            <input type="search" value={query} placeholder="Search name, email, phone or seat…"
+            <input type="search" value={query} placeholder="Search by Name, Email, Phone, Seat No…"
               onChange={(event) => setQuery(event.target.value)} />
           </label>
         </div>
@@ -2578,6 +3822,490 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
           ))}
         </div>
       </div>
+
+      {!visible.length ? (
+        <div className="portal-card portal-empty" role="status">
+          <p>{assignedStudents.length ? 'No matching students.' : pendingRequests.length ? 'No assigned students yet. Open Requests to assign pending students.' : 'No students yet.'}</p>
+          {(shiftFilter !== 'all' || status !== 'all' || query) && (
+            <button type="button" className="portal-secondary" onClick={() => { setShiftFilter('all'); setStatus('all'); setQuery(''); }}>
+              Clear filters
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="portal-card student-mgmt-table-card">
+          <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Students table">
+            <table className="student-mgmt-table">
+              <thead>
+                <tr>
+                  <th scope="col">S.No</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Phone</th>
+                  <th scope="col">Seat No.</th>
+                  <th scope="col">Shift</th>
+                  <th scope="col">Duration</th>
+                  <th scope="col">Payment</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((student, index) => {
+                  const { _id, name, email, phone, assignment, membershipPaid, membershipPayment, otherSubs = [] } = student;
+                  const activeSeat = assignment && assignment.state !== 'vacated' ? assignment : null;
+                  const hasMultipleSubs = otherSubs.length > 0;
+                  const { seat: rowSeat, shift: rowShift, validFrom: rowValidFrom, validUntil: rowValidUntil } = activeSeat ?? {};
+                  const rowPaid = Boolean(membershipPaid);
+                  const rowDuePaise = membershipPayment?.balancePaise ?? (activeSeat && !rowPaid ? activeSeat.feePaise : 0);
+                  const canOpenPayment = assignment.state !== 'reserved';
+                  const canChangePayment = assignment.isCurrentAssignment !== false;
+                  const duration = rowValidFrom && rowValidUntil
+                    ? `${formatDate(rowValidFrom)} – ${formatDate(rowValidUntil)}`
+                    : '—';
+                  const isExpanded = hasMultipleSubs && expandedIds.has(_id);
+                  return (
+                    <Fragment key={_id}>
+                    <tr ref={studentFocus === _id ? focusedRow : null} data-selected={selectedId === _id}
+                      className={isExpanded ? 'is-expanded' : undefined} onClick={() => openDetail(_id)}>
+                      <td className="student-mgmt-sno" onClick={hasMultipleSubs ? (event) => event.stopPropagation() : undefined}>
+                        {hasMultipleSubs ? (
+                          <button type="button" className="student-mgmt-expand-btn"
+                            aria-expanded={isExpanded}
+                            aria-label={`${isExpanded ? 'Hide' : 'Show'} additional subscriptions for ${name}`}
+                            title={isExpanded ? 'Hide added subscriptions' : `Show ${otherSubs.length} more ${otherSubs.length === 1 ? 'subscription' : 'subscriptions'}`}
+                            onClick={() => toggleExpandRow(student)}>
+                            <span className="student-mgmt-expand-caret" aria-hidden="true">▸</span>
+                            <span>{index + 1}</span>
+                          </button>
+                        ) : (
+                          <span>{index + 1}</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="student-mgmt-name">
+                          <strong>{name}</strong>
+                          {email && <small>{email}</small>}
+                        </div>
+                      </td>
+                      <td>{phone || '—'}</td>
+                      <td className="student-mgmt-seat">{rowSeat || '—'}</td>
+                      <td>
+                        {rowShift ? (
+                          <span className="shift-pill" data-shift-color={shiftColorKey(rowShift)}>
+                            {shiftDisplayName(rowShift)}
+                          </span>
+                        ) : <span className="portal-muted">Unassigned</span>}
+                      </td>
+                      <td className="student-mgmt-duration">
+                        {duration}
+                        {otherSubs.some((term) => term.status === 'Upcoming') && (
+                          <button type="button" className="student-mgmt-expand-btn"
+                            aria-expanded={isExpanded} aria-controls={`subscriptions-${_id}`}
+                            onClick={(event) => { event.stopPropagation(); toggleExpandRow(student); }}>
+                            Upcoming <span className="student-mgmt-expand-caret" aria-hidden="true">▸</span>
+                          </button>
+                        )}
+                      </td>
+                      <td onClick={(event) => event.stopPropagation()} className="student-mgmt-payment-cell">
+                        {canOpenPayment ? (
+                          <div className="student-mgmt-payment-inline">
+                            {canChangePayment ? <div className="owner-payment-status-picker student-mgmt-payment-picker"
+                              onBlur={(event) => {
+                                if (!event.currentTarget.contains(event.relatedTarget)) {
+                                  setOpenPaymentMenuId((current) => current === _id ? '' : current);
+                                }
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Escape' && openPaymentMenuId === _id) {
+                                  event.preventDefault();
+                                  setOpenPaymentMenuId('');
+                                }
+                              }}>
+                              <button type="button"
+                                aria-expanded={openPaymentMenuId === _id}
+                                aria-haspopup="menu"
+                                className={`student-mgmt-payment-btn${rowPaid ? ' is-paid' : ' is-pending'}`}
+                                onClick={() => setOpenPaymentMenuId((current) => current === _id ? '' : _id)}>
+                                {rowPaid ? 'Paid' : `Pending${rowDuePaise ? ` · ${amountLabel(rowDuePaise)}` : ''}`}
+                                <span aria-hidden="true">⌄</span>
+                              </button>
+                              {openPaymentMenuId === _id && (
+                                <div className="owner-payment-status-options student-mgmt-payment-menu"
+                                  role="menu" aria-label={`Payment status for ${name}`}>
+                                  <button type="button" role="menuitemradio" aria-checked={!rowPaid}
+                                    onClick={() => {
+                                      if (!rowPaid) { setOpenPaymentMenuId(''); return; }
+                                      openPayment(_id, 'pending');
+                                    }}>
+                                    Pending
+                                  </button>
+                                  <button type="button" role="menuitemradio" aria-checked={Boolean(rowPaid)}
+                                    onClick={() => {
+                                      if (rowPaid) { setOpenPaymentMenuId(''); return; }
+                                      openPayment(_id, 'paid');
+                                    }}>
+                                    Paid
+                                  </button>
+                                </div>
+                              )}
+                            </div> : (
+                              <span className={`student-mgmt-sub-pay${rowPaid ? ' is-paid' : ' is-pending'}`}>
+                                {rowPaid ? 'Paid' : `Pending${rowDuePaise ? ` · ${amountLabel(rowDuePaise)}` : ''}`}
+                              </span>
+                            )}
+                            {rowPaid && (
+                              <button type="button"
+                                className="student-mgmt-payment-quick-btn is-receipt"
+                                disabled={quickActionBusyId === _id}
+                                title={`Download receipt for ${name}`}
+                                aria-label={`Download receipt for ${name}`}
+                                onClick={() => downloadReceiptForStudent(student)}>
+                                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M6 2h9l5 5v15l-3-2-2 2-3-2-3 2-2-2-3 2V4a2 2 0 0 1 2-2z" />
+                                  <path d="M12 10v6" />
+                                  <path d="m9 13 3 3 3-3" />
+                                </svg>
+                              </button>
+                            )}
+                            {canChangePayment && <button type="button"
+                              className="student-mgmt-payment-quick-btn is-qr"
+                              disabled={quickActionBusyId === _id}
+                              title={`Payment QR for ${name}`}
+                              aria-label={`Payment QR for ${name}`}
+                              onClick={() => downloadPaymentQrForStudent(student)}>
+                              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="3" y="3" width="7" height="7" rx="1" />
+                                <rect x="14" y="3" width="7" height="7" rx="1" />
+                                <rect x="3" y="14" width="7" height="7" rx="1" />
+                                <path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M18 18h3v3h-3z" />
+                              </svg>
+                            </button>}
+                          </div>
+                        ) : <span className="portal-muted">—</span>}
+                      </td>
+                      <td onClick={(event) => event.stopPropagation()}>
+                        <div className="student-mgmt-actions">
+                          <button type="button" className="student-mgmt-icon-btn" title={`View ${name}`} aria-label={`View ${name}`}
+                            onClick={() => openDetail(_id)}>
+                            <ActionIcon name="eye" />
+                          </button>
+                          <button type="button" className="student-mgmt-icon-btn" title={`Edit ${name}`} aria-label={`Edit ${name}`}
+                            onClick={() => openDetail(_id, 'edit')}>
+                            <ActionIcon name="edit" />
+                          </button>
+                          <button type="button" className="student-mgmt-icon-btn student-mgmt-icon-btn--danger" title={`Delete ${name}`} aria-label={`Delete ${name}`}
+                            onClick={() => openDetail(_id, 'delete')}>
+                            <ActionIcon name="delete" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {isExpanded && (
+                      <tr id={`subscriptions-${_id}`} className="student-mgmt-expand-row">
+                        <td colSpan={8}>
+                          <div className="student-mgmt-sub-panel">
+                            <table className="student-mgmt-sub-table" aria-label={`Additional subscriptions for ${name}`}>
+                              <thead>
+                                <tr>
+                                  <th scope="col">Subscription</th>
+                                  <th scope="col">Seat</th>
+                                  <th scope="col">Shift</th>
+                                  <th scope="col">Duration</th>
+                                  <th scope="col">Fee</th>
+                                  <th scope="col">Payment</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {otherSubs.map((row, idx) => (
+                                  <tr key={`${row.validFrom}/${row.validUntil}`}>
+                                    <td>
+                                      <span className="student-mgmt-sub-label">
+                                        <strong>Subscription {idx + 2}</strong>
+                                        <span className="sdp-sub-status"
+                                          data-active={row.status === 'Active' || row.status === 'Upcoming'}
+                                          data-status={row.status.toLowerCase()}>
+                                          {row.status}
+                                        </span>
+                                      </span>
+                                    </td>
+                                    <td className="student-mgmt-seat">{row.seat || '—'}</td>
+                                    <td>
+                                      {row.shift ? (
+                                        <span className="shift-pill" data-shift-color={shiftColorKey(row.shift)}>
+                                          {shiftDisplayName(row.shift)}
+                                        </span>
+                                      ) : '—'}
+                                    </td>
+                                    <td className="student-mgmt-duration">
+                                      {formatDate(row.validFrom)} – {formatDate(row.validUntil)}
+                                    </td>
+                                    <td>{row.feePaise != null ? amountLabel(row.feePaise) : '—'}</td>
+                                    <td>
+                                      <span className={`student-mgmt-sub-pay${row.paid ? ' is-paid' : ' is-pending'}`}>
+                                        {row.paid ? 'Paid' : `Pending${row.balancePaise ? ` · ${amountLabel(row.balancePaise)}` : ''}`}
+                                      </span>
+                                      {row.paymentMode && <small className="student-mgmt-sub-mode"> · {row.paymentMode}</small>}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 3-column clean student detail popup with in-popup Renew, Edit, Delete */}
+      <dialog ref={detailDialog} className="student-profile-popup"
+        aria-labelledby="student-detail-popup-title"
+        onClose={() => { setDetailStudentId(''); setDetailInitialView('view'); }}
+        onClick={(event) => { if (event.target === event.currentTarget) detailDialog.current.close(); }}>
+        {detailStudent && (
+          <StudentDetailPopup key={`${detailStudent._id}-${detailInitialView}`}
+            student={detailStudent} students={allStudents} seats={seats} shifts={shifts}
+            defaultBranch={branch} initialView={detailInitialView}
+            renewalMonths={renewalMonths} renewalPrices={renewalPrices} shiftDefaults={shiftDefaults} whatsapp={whatsapp}
+            today={today} request={request} updateStudent={updateStudent}
+            onRenewed={(id) => setExpandedIds((current) => new Set(current).add(id))}
+            onDeleted={(id) => { setDetailStudentId(''); onDeleted(id); }}
+            registeredBranches={registeredBranches} recordReceipt={recordReceipt}
+            setMessage={setMessage}
+            onOpenPayments={(id) => { detailDialog.current.close(); openPayment(id, ''); }}
+            onClose={() => detailDialog.current.close()} />
+        )}
+      </dialog>
+
+      {/* Direct quick status confirmation (no intermediate Payments popup) */}
+      {isQuickStatusChange && paymentStudent?.assignment && paymentStudent.assignment.state !== 'reserved' && (
+        <OwnerPaymentRequests key={`quick-${paymentStudent._id}-${paymentInitialStatus}`}
+          studentId={paymentStudent._id} studentName={paymentStudent.name} studentPhone={paymentStudent.phone}
+          request={request} today={today} amountLabel={amountLabel}
+          formatDate={formatDate} recordReceipt={recordReceipt} updateStudent={updateStudent}
+          membershipPayment={paymentStudent.membershipPayment} membershipPaid={paymentStudent.membershipPaid}
+          assignment={paymentStudent.assignment} QrLink={QrLink}
+          initialStatus={paymentInitialStatus} statusOnly
+          onClose={(msg) => {
+            if (msg) setMessage(msg);
+            setPaymentStudentId('');
+            setPaymentInitialStatus('');
+          }} />
+      )}
+
+      {/* Focused Payment & QR modal opened only when explicitly requested */}
+      <dialog ref={paymentDialog} className="portal-card student-action-dialog student-mgmt-payment-dialog"
+        aria-labelledby="student-mgmt-payment-title"
+        onClose={() => { setPaymentStudentId(''); setPaymentInitialStatus(''); }}
+        onClick={(event) => { if (event.target === event.currentTarget) paymentDialog.current.close(); }}>
+        <header className="dialog-heading">
+          <div>
+            <h2 id="student-mgmt-payment-title">Payments · {paymentStudent?.name}</h2>
+            {paymentStudent?.assignment && (
+              <p className="portal-muted">
+                Seat {paymentStudent.assignment.seat} · {shiftDisplayName(paymentStudent.assignment.shift)} · {paymentStudent.assignment.branch}
+              </p>
+            )}
+          </div>
+          <DialogClose label="Close payments" onClick={() => paymentDialog.current.close()} />
+        </header>
+        {!isQuickStatusChange && paymentStudent?.assignment && paymentStudent.assignment.state !== 'reserved' && (
+          <OwnerPaymentRequests key={`${paymentStudent._id}-full`}
+            studentId={paymentStudent._id} studentName={paymentStudent.name} studentPhone={paymentStudent.phone}
+            request={request} today={today} amountLabel={amountLabel}
+            formatDate={formatDate} recordReceipt={recordReceipt} updateStudent={updateStudent}
+            membershipPayment={paymentStudent.membershipPayment} membershipPaid={paymentStudent.membershipPaid}
+            assignment={paymentStudent.assignment} QrLink={QrLink} />
+        )}
+      </dialog>
+
+      {/* Quick Receipt / Payment QR Preview Popup with Download + Share on WhatsApp */}
+      <dialog ref={quickPreviewDialog}
+        className={`portal-card student-action-dialog ${quickPreview?.type === 'receipt' ? 'receipt-preview-dialog' : 'quick-qr-preview-dialog'}`}
+        aria-labelledby="quick-preview-title"
+        onClose={() => { setQuickPreview(null); setQuickQrError(''); }}
+        onClick={(event) => { if (event.target === event.currentTarget && !quickQrBusy) quickPreviewDialog.current.close(); }}>
+        {quickPreview && <>
+          <header className="dialog-heading">
+            <div>
+              <h2 id="quick-preview-title">
+                {quickPreview.type === 'receipt' ? `Receipt · ${quickPreview.studentName}` : `Payment QR · ${quickPreview.studentName}`}
+              </h2>
+              {quickPreview.type === 'qr' && (quickPreview.amountText || quickPreview.upiId) && (
+                <p className="portal-muted">
+                  {[quickPreview.amountText, quickPreview.upiId].filter(Boolean).join(' · ')}
+                </p>
+              )}
+            </div>
+            <DialogClose label="Close preview" disabled={quickQrBusy} onClick={() => quickPreviewDialog.current.close()} />
+          </header>
+          {quickPreview.type === 'receipt' ? (
+            <>
+              <iframe className="receipt-preview-pdf" title="Payment receipt PDF preview" src={quickPreview.url} />
+              <div className="whatsapp-actions quick-preview-actions">
+                <a className="portal-primary" href={quickPreview.url} download={quickPreview.filename}>Download PDF</a>
+                <a className="receipt-share-whatsapp" target="_blank" rel="noopener noreferrer"
+                  href={whatsappLink(quickPreview.message, quickPreview.phone)}>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M20 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                  </svg>
+                  <span>Share on WhatsApp</span>
+                </a>
+                <a className="portal-secondary" href={quickPreview.url} target="_blank" rel="noopener">Open PDF</a>
+              </div>
+              <p className="portal-muted" style={{ margin: '0.5rem 0 0', fontSize: '0.8rem' }}>
+                Download the PDF, then attach it in the WhatsApp chat.
+              </p>
+            </>
+          ) : (
+            <div className="quick-qr-layout">
+              <div className="quick-qr-preview-body">
+                {quickPreview.url ? (
+                  <div className="portal-qr-frame">
+                    <img src={quickPreview.url} alt={`Payment QR for ${quickPreview.studentName}`} />
+                  </div>
+                ) : (
+                  <div className="portal-qr-frame quick-qr-empty">
+                    <span>Enter UPI ID &amp; amount to generate QR</span>
+                  </div>
+                )}
+                {quickPreview.url && (
+                  <>
+                    <div className="whatsapp-actions quick-preview-actions quick-preview-actions--center">
+                      <button type="button" className="portal-primary" disabled={quickQrBusy} onClick={handleDownloadQrPdf}>
+                        Download PDF
+                      </button>
+                      <button type="button" className="portal-secondary" disabled={quickQrBusy} onClick={handleOpenQrPdf}>
+                        Open PDF
+                      </button>
+                      <a className="receipt-share-whatsapp" target="_blank" rel="noopener noreferrer"
+                        href={whatsappLink(quickPreview.message, quickPreview.phone)}
+                        onClick={shareQrOnWhatsApp}>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M20 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                        </svg>
+                        <span>Share on WhatsApp</span>
+                      </a>
+                      <button type="button" className="portal-secondary" onClick={handleCopyQr}>
+                        {quickQrCopied ? 'Copied!' : 'Copy QR'}
+                      </button>
+                      <a className="portal-secondary" href={quickPreview.url} download={quickPreview.filename}>Download QR</a>
+                    </div>
+                    <p className="portal-muted quick-qr-note">
+                      <strong>Download PDF</strong> karke WhatsApp mein attach karo, ya <strong>Share on WhatsApp</strong> dabake <strong>Ctrl+V</strong> se QR paste karo.
+                    </p>
+                  </>
+                )}
+              </div>
+              <form key={`${quickPreview.studentId}-${quickPreview.requestId || 'new-qr'}-${quickPreview.amountValue}`} className="portal-form quick-qr-form" onSubmit={saveQuickQr}>
+                {quickQrError && <p className="portal-alert" role="alert">{quickQrError}</p>}
+                <label>UPI ID
+                  <input name="upiId" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false}
+                    defaultValue={quickPreview.upiId} placeholder="name@bank" maxLength={254} required disabled={quickQrBusy} />
+                </label>
+                <label>Amount (₹)
+                  <input name="amount" type="number" inputMode="decimal"
+                    defaultValue={quickPreview.amountValue}
+                    min="0.01" max="9999999.99"
+                    step="0.01" placeholder="Enter amount" required disabled={quickQrBusy} />
+                  {quickPreview.duePaise > 0
+                    ? <small>Balance due: {amountLabel(quickPreview.duePaise)}</small>
+                    : quickPreview.assignedFeePaise > 0 && <small>Assigned fee: {amountLabel(quickPreview.assignedFeePaise)}</small>}
+                </label>
+                <div className="quick-qr-form-actions">
+                  <button className="portal-primary" disabled={quickQrBusy}>
+                    {quickQrBusy ? 'Saving…' : quickPreview.requestId ? 'Update QR' : 'Generate QR'}
+                  </button>
+                  {quickPreview.requestId && (
+                    <button type="button" className="portal-secondary" disabled={quickQrBusy} onClick={cancelQuickQr}>
+                      Cancel QR
+                    </button>
+                  )}
+                </div>
+                <p className="portal-muted quick-qr-note">
+                  Enter a different UPI ID or amount above to generate a new payment QR.
+                </p>
+              </form>
+            </div>
+          )}
+        </>}
+      </dialog>
+
+      {/* Right-side slide-over drawer for Google Login / Join QR / Pending Requests */}
+      <dialog ref={requestsDialog} className="student-requests-drawer"
+        aria-labelledby="student-requests-title"
+        onClose={() => setRequestsOpen(false)}
+        onClick={(event) => { if (event.target === event.currentTarget) requestsDialog.current.close(); }}>
+        <div className="student-requests-drawer-panel">
+          <header className="student-requests-drawer-header">
+            <div>
+              <h2 id="student-requests-title">Student Requests</h2>
+              <p className="portal-muted">
+                {pendingRequests.length} waiting for seat assignment
+                {branch && !showAllBranchRequests ? ` · ${branch} + unassigned` : ''}
+              </p>
+            </div>
+            <DialogClose label="Close requests drawer" onClick={() => requestsDialog.current.close()} />
+          </header>
+          <div className="student-requests-drawer-body">
+            {otherBranchPendingCount > 0 && (
+              <div className="student-requests-filter-bar">
+                <button type="button" className="portal-secondary"
+                  aria-pressed={showAllBranchRequests}
+                  onClick={() => setShowAllBranchRequests((current) => !current)}>
+                  {showAllBranchRequests ? `Show only ${branch}` : `Show all branches (+${otherBranchPendingCount})`}
+                </button>
+              </div>
+            )}
+            {pendingRequests.length ? (
+              <ul className="student-requests-list">
+                {pendingRequests.map((student) => (
+                  <li key={student._id} className="student-request-card">
+                    <div className="student-request-top">
+                      <span className="portal-student-initial" aria-hidden="true">
+                        {student.name?.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
+                      </span>
+                      <div className="student-request-info">
+                        <strong>{student.name}</strong>
+                        <small>{student.email}</small>
+                        {student.phone && <small>{student.phone}</small>}
+                      </div>
+                    </div>
+                    <div className="student-request-tags">
+                      <span className="student-request-tag">
+                        {student.qrRegistration ? 'Join QR' : 'Google login'}
+                      </span>
+                      {student.intakeBranch && (
+                        <span className="student-request-tag student-request-tag--branch">{student.intakeBranch}</span>
+                      )}
+                    </div>
+                    <div className="student-request-actions">
+                      <button type="button" className="portal-secondary"
+                        onClick={() => { setRequestsOpen(false); openDetail(student._id, 'view'); }}>
+                        View details
+                      </button>
+                      <button type="button" className="portal-primary"
+                        onClick={() => { setRequestsOpen(false); openDetail(student._id, 'assign'); }}>
+                        Assign seat
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="portal-muted student-requests-empty">No pending Google login or form requests.</p>
+            )}
+          </div>
+        </div>
+      </dialog>
+
+      {/*
+      === OLD SPLIT-PANE STUDENT WORKSPACE (commented out as requested) ===
       {!selected ? <div className="portal-card portal-empty" role="status">
         <p>{students.length ? 'No matching students.' : 'No registrations yet.'}</p>
         {students.length > 0 && <button type="button" className="portal-secondary" onClick={() => { setStatus('all'); setQuery(''); }}>Clear filters</button>}
@@ -2608,7 +4336,7 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
                   <span className="student-workspace-option-text">
                     <strong>{name}</strong>
                     <small>{assignment?.state !== 'vacated' && assignment?.seat
-                      ? `Seat ${assignment.seat} · ${assignment.floor ?? defaultSeatFloor} · ${assignment.shift}` : email || phone}</small>
+                      ? `Seat ${assignment.seat} · ${assignment.shift}` : email || phone}</small>
                   </span>
                   <span className={'portal-student-status portal-student-status--' + state} data-membership={displayState}>{displayState}</span>
                   {valid && <span className="student-row-progress">
@@ -2624,7 +4352,7 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
             <StudentWorkspaceDetail key={selected._id} student={selected} students={allStudents} seats={seats} shifts={shifts}
               defaultBranch={branch}
               openRenewal={renewalFocus === selected._id} onRenewalOpened={onRenewalOpened}
-              renewalMonths={renewalMonths} shiftDefaults={shiftDefaults} whatsapp={whatsapp}
+              renewalMonths={renewalMonths} renewalPrices={renewalPrices} shiftDefaults={shiftDefaults} whatsapp={whatsapp}
               working={working} failure={failure}
               today={today} handle={handle} request={request} updateStudent={updateStudent} onDeleted={onDeleted}
               registeredBranches={registeredBranches} recordReceipt={recordReceipt}
@@ -2632,7 +4360,701 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
           </div>
         </div>
       )}
+      */}
     </section>
+  );
+}
+
+function StudentDetailPopup({
+  student, students, seats, shifts, defaultBranch = '', initialView = 'view',
+  renewalMonths, renewalPrices = {}, shiftDefaults, today, request, updateStudent, onDeleted,
+  registeredBranches = [], setMessage, onOpenPayments, onClose, onRenewed,
+}) {
+  const { _id, name, email, phone, assignment, membershipPayment, membershipPaid } = student;
+  const activeSeat = assignment && assignment.state !== 'vacated' ? assignment : null;
+  const [view, setView] = useState(
+    initialView === 'assign' && !activeSeat ? 'assign'
+      : initialView === 'renew' && activeSeat && activeSeat.type !== 'floating' ? 'renew'
+        : initialView === 'edit' ? 'edit'
+          : initialView === 'delete' ? 'delete' : 'view',
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [history, setHistory] = useState(null);
+  const [fallbackPaymentMode, setFallbackPaymentMode] = useState(null);
+  const [docVersion, setDocVersion] = useState(0);
+  const [photoMissing, setPhotoMissing] = useState(false);
+  const [aadhaarMissing, setAadhaarMissing] = useState(false);
+  const [panMissing, setPanMissing] = useState(false);
+
+  const branches = [...new Set([...(seats ?? []).map((item) => item.branch), ...registeredBranches])];
+  const initialBranch = activeSeat?.branch || (student.intakeBranch && branches.includes(student.intakeBranch) ? student.intakeBranch : '') || defaultBranch || branches[0] || '';
+  const [subBranch, setSubBranch] = useState(initialBranch);
+  const [subShift, setSubShift] = useState(activeSeat?.shift || '');
+  const [subSeatKey, setSubSeatKey] = useState(() => activeSeat
+    ? seatKey(activeSeat.branch, activeSeat.floor ?? defaultSeatFloor, activeSeat.seat) : '');
+  const nextTermStart = activeSeat?.validUntil && activeSeat.validUntil >= today
+    ? new Date(Date.parse(activeSeat.validUntil) + dayMs).toISOString().slice(0, 10) : today;
+  const [validFrom, setValidFrom] = useState(nextTermStart);
+  const [validUntil, setValidUntil] = useState(() => renewalEnd(nextTermStart, renewalMonths[0] ?? 1));
+  const [selectedMonths, setSelectedMonths] = useState(renewalMonths[0] ?? 1);
+  const [feeAmount, setFeeAmount] = useState(rupeeInput(activeSeat?.feePaise));
+  const [editFrom, setEditFrom] = useState(activeSeat?.validFrom ?? today);
+  const [editUntil, setEditUntil] = useState(activeSeat?.validUntil ?? today);
+  const [editShift, setEditShift] = useState(activeSeat?.shift ?? '');
+  const [editFee, setEditFee] = useState(rupeeInput(activeSeat?.feePaise));
+
+  useEffect(() => {
+    setEditFrom(activeSeat?.validFrom ?? today);
+    setEditUntil(activeSeat?.validUntil ?? today);
+    setEditShift(activeSeat?.shift ?? '');
+    setEditFee(rupeeInput(activeSeat?.feePaise));
+  }, [activeSeat?.validFrom, activeSeat?.validUntil, activeSeat?.shift, activeSeat?.feePaise, today]);
+
+  useEffect(() => {
+    let active = true;
+    request(`owner/students/${_id}/history`)
+      .then((res) => { if (active) setHistory(res); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [_id, request]);
+
+  useEffect(() => {
+    if (membershipPayment?.paymentMode !== undefined || !activeSeat?.validFrom || !activeSeat?.validUntil || !(membershipPayment?.receivedPaise > 0)) {
+      setFallbackPaymentMode(null);
+      return;
+    }
+    let active = true;
+    request(`owner/students/${_id}/payment-requests`)
+      .then((res) => {
+        if (!active) return;
+        const matching = (res?.receipts ?? []).filter((receipt) => receipt.amountPaise > 0 && receipt.date &&
+          (receipt.membership
+            ? receipt.membership.validFrom === activeSeat.validFrom && receipt.membership.validUntil === activeSeat.validUntil
+            : receipt.date >= activeSeat.validFrom && receipt.date <= activeSeat.validUntil));
+        const modes = [...new Set(matching.map((receipt) => receipt.accountName || receipt.method).filter(Boolean))];
+        setFallbackPaymentMode(modes.length ? modes.join(', ') : null);
+      })
+      .catch(() => { if (active) setFallbackPaymentMode(null); });
+    return () => { active = false; };
+  }, [_id, request, membershipPayment?.paymentMode, membershipPayment?.receivedPaise, activeSeat?.validFrom, activeSeat?.validUntil]);
+
+  const paymentModeLabel = membershipPayment?.paymentMode ?? fallbackPaymentMode;
+
+  const forShift = (entry, location, shiftName) =>
+    entry.branch.toLowerCase() === String(location).toLowerCase() && entry.shift === shiftName;
+  const defaultFor = (location, shiftName) => shiftDefaults.find((entry) => forShift(entry, location, shiftName));
+  const timingFor = (location, shiftName, person = student) =>
+    Object.values(person.shiftTimings ?? {}).find((entry) => forShift(entry, location, shiftName)) ?? defaultFor(location, shiftName);
+
+  const branchShifts = (() => {
+    const ordered = sortShifts(shifts);
+    if (!subBranch) return ordered;
+    const configured = ordered.filter((shiftName) => shiftDefaults.some((entry) => forShift(entry, subBranch, shiftName)));
+    if (!configured.length) return ordered;
+    return ordered.filter((shiftName) => configured.includes(shiftName) || (activeSeat?.branch?.toLowerCase() === subBranch.toLowerCase() && activeSeat?.shift === shiftName));
+  })();
+
+  const branchSeats = (seats ?? []).filter((item) => item.branch.toLowerCase() === subBranch.toLowerCase())
+    .sort((a, b) => (a.floor ?? '').localeCompare(b.floor ?? '', undefined, { numeric: true, sensitivity: 'base' }) ||
+      (a.seat ?? '').localeCompare(b.seat ?? '', undefined, { numeric: true, sensitivity: 'base' }));
+
+  const effectiveTiming = timingFor(subBranch, subShift);
+  const checkFrom = validFrom || today;
+  const checkUntil = validUntil && validUntil >= checkFrom ? validUntil : checkFrom;
+  const availableSeats = subBranch && subShift
+    ? branchSeats.filter((seatItem) => !students.some((person) => {
+      if (person._id === _id) return false;
+      const booking = person.assignment;
+      if (!booking || booking.state === 'vacated') return false;
+      if (seatKey(booking.branch, booking.floor ?? defaultSeatFloor, booking.seat) !== seatItem.key) return false;
+      return bookingsOverlap({ shift: subShift, validFrom: checkFrom, validUntil: checkUntil }, effectiveTiming, booking, timingFor(booking.branch, booking.shift, person));
+    }))
+    : [];
+  const chosenSeat = availableSeats.find(({ key }) => key === subSeatKey)
+    ?? (activeSeat && seatKey(activeSeat.branch, activeSeat.floor ?? defaultSeatFloor, activeSeat.seat) === subSeatKey ? activeSeat : null);
+  const defaultFee = defaultFor(subBranch, subShift)?.feePaise;
+  const duePaise = membershipPayment?.balancePaise ?? (activeSeat && !membershipPaid ? activeSeat.feePaise : 0);
+
+  function enterRenewOrAssign(targetView) {
+    setError('');
+    setNotice('');
+    if (targetView === 'renew' && activeSeat) {
+      setSubBranch(activeSeat.branch);
+      setSubShift(activeSeat.shift);
+      setSubSeatKey(seatKey(activeSeat.branch, activeSeat.floor ?? defaultSeatFloor, activeSeat.seat));
+      const baseStart = activeSeat.validUntil && activeSeat.validUntil >= today
+        ? new Date(Date.parse(activeSeat.validUntil) + dayMs).toISOString().slice(0, 10) : today;
+      setValidFrom(baseStart);
+      const months = renewalMonths[0] ?? 1;
+      setSelectedMonths(months);
+      setValidUntil(renewalEnd(baseStart, months));
+      setFeeAmount(rupeeInput(activeSeat.feePaise ?? defaultFor(activeSeat.branch, activeSeat.shift)?.feePaise));
+    } else if (targetView === 'assign') {
+      const nextShift = branchShifts[0] ?? '';
+      setSubBranch(initialBranch);
+      setSubShift(nextShift);
+      setSubSeatKey('');
+      setValidFrom(today);
+      const months = renewalMonths[0] ?? 1;
+      setSelectedMonths(months);
+      setValidUntil(renewalEnd(today, months));
+      setFeeAmount(rupeeInput(defaultFor(initialBranch, nextShift)?.feePaise));
+    }
+    setView(targetView);
+  }
+
+  async function saveSubscription(event) {
+    event.preventDefault();
+    const isRenew = view === 'renew';
+    if (isRenew && activeSeat?.validUntil && validFrom <= activeSeat.validUntil) {
+      setError(`New subscription must start after ${formatDate(activeSeat.validUntil)}.`);
+      return;
+    }
+    if (!chosenSeat || !subBranch || !subShift || !validFrom || !validUntil || Number(feeAmount) <= 0) {
+      setError('Complete all subscription fields with valid dates and fee.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = {
+        branch: subBranch,
+        floor: chosenSeat.floor ?? defaultSeatFloor,
+        seat: chosenSeat.seat,
+        shift: subShift,
+        validFrom,
+        validUntil,
+        feeAmount,
+        ...(isRenew && activeSeat && {
+          intent: 'renew',
+          previousValidFrom: activeSeat.validFrom,
+          previousValidUntil: activeSeat.validUntil,
+        }),
+      };
+      const { student: updated } = await request(`owner/students/${_id}/approve`, payload);
+      updateStudent(updated);
+      if (isRenew) onRenewed(_id);
+      setMessage(isRenew ? 'Subscription renewed.' : 'Seat assigned.');
+      setNotice(isRenew ? 'Subscription renewed.' : 'Seat assigned.');
+      setView('view');
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProfile(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      const branchOpts = [...new Set([...registeredBranches, ...branches, ...(student.intakeBranch ? [student.intakeBranch] : [])])];
+      const payload = {
+        name: form.get('name'),
+        email: form.get('email'),
+        phone: form.get('phone') ?? '',
+        age: form.get('age') ?? '',
+        emergencyContact: form.get('emergencyContact') ?? '',
+        address: form.get('address') ?? '',
+        ...(branchOpts.length > 0 && { intakeBranch: form.get('intakeBranch') ?? '' }),
+      };
+      let subscriptionPayload = null;
+      if (activeSeat) {
+        const nextFrom = String(form.get('editValidFrom') || editFrom || '').trim();
+        const nextUntil = activeSeat.type === 'floating' ? nextFrom : String(form.get('editValidUntil') || editUntil || '').trim();
+        const nextShift = String(form.get('editShift') || editShift || activeSeat.shift).trim();
+        const feeText = String(form.get('editFeeAmount') ?? editFee ?? '').trim();
+        const nextFeePaise = feeText ? Math.round(Number(feeText) * 100) : null;
+        if (!nextFrom || !nextUntil || nextUntil < nextFrom) {
+          throw new Error('End date cannot be before start date.');
+        }
+        if (feeText && (!Number.isFinite(Number(feeText)) || Number(feeText) <= 0)) {
+          throw new Error('Enter a valid fee amount above 0.');
+        }
+        const subscriptionChanged = nextFrom !== activeSeat.validFrom
+          || nextUntil !== activeSeat.validUntil
+          || nextShift !== activeSeat.shift
+          || (nextFeePaise != null && nextFeePaise !== activeSeat.feePaise);
+        if (subscriptionChanged) {
+          subscriptionPayload = {
+            branch: activeSeat.branch,
+            floor: activeSeat.floor ?? defaultSeatFloor,
+            seat: activeSeat.seat,
+            shift: nextShift,
+            validFrom: nextFrom,
+            validUntil: nextUntil,
+            ...(feeText ? { feeAmount: feeText } : {}),
+          };
+        }
+      }
+      const { student: updatedProfile } = await request(`owner/students/${_id}/edit`, payload);
+      let latestStudent = updatedProfile;
+      if (subscriptionPayload) {
+        try {
+          const { student: updatedSub } = await request(`owner/students/${_id}/approve`, subscriptionPayload);
+          latestStudent = updatedSub;
+        } catch (subErr) {
+          updateStudent(updatedProfile);
+          throw subErr;
+        }
+      }
+      updateStudent(latestStudent);
+      const msg = subscriptionPayload ? 'Student profile & subscription updated.' : 'Student profile updated.';
+      setMessage(msg);
+      setNotice(msg);
+      setView('view');
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteProfile() {
+    setBusy(true);
+    setError('');
+    try {
+      await request(`owner/students/${_id}/delete`, {});
+      onDeleted(_id);
+      setMessage('Student profile deleted.');
+    } catch (problem) {
+      setError(problem.message);
+      setBusy(false);
+    }
+  }
+
+  async function uploadDoc(kind, file) {
+    setBusy(true);
+    setError('');
+    try {
+      const field = kind === 'aadhaar' ? 'aadhaarPhoto' : 'panPhoto';
+      const value = file ? await photoData(file, 1024) : null;
+      const { student: updated } = await request(`owner/students/${_id}/documents`, { [field]: value });
+      updateStudent(updated);
+      setDocVersion((v) => v + 1);
+      if (kind === 'aadhaar') setAadhaarMissing(!value);
+      if (kind === 'pan') setPanMissing(!value);
+      setNotice((kind === 'aadhaar' ? 'Aadhaar' : 'PAN') + (value ? ' card updated.' : ' card removed.'));
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const basicRows = [
+    ['Student Name', name],
+    ['Email', email],
+    ['Phone Number', phone],
+    ['Emergency Contact', student.emergencyContact ? '+91 ' + student.emergencyContact : ''],
+    ['Age', student.age],
+    ['Address', student.address],
+    ['Branch Admin', activeSeat?.branch || student.intakeBranch],
+    ...((student.registrationFields ?? []).map((entry) => [entry.label, formatCustomFieldValue(entry.value)])),
+    ...(!(student.registrationFields?.length) && student.registrationAnswer ? [['Additional info', student.registrationAnswer]] : []),
+  ];
+
+  const pastSubscriptions = (history?.timeline ?? []).filter((entry) =>
+    entry.kind === 'renewed' || entry.kind === 'recorded' || entry.kind === 'released');
+
+  const subscriptionStatus = !activeSeat ? 'Unassigned'
+    : activeSeat.validUntil < today ? 'Expired'
+      : activeSeat.state === 'reserved' ? 'Reserved'
+        : activeSeat.validFrom > today ? 'Upcoming' : 'Active';
+
+  const branchOptions = [...new Set([...registeredBranches, ...branches, ...(student.intakeBranch ? [student.intakeBranch] : [])])];
+
+  if (view === 'renew' || view === 'assign') {
+    const isRenew = view === 'renew';
+    const renewMinStart = isRenew && activeSeat?.validUntil
+      ? new Date(Date.parse(activeSeat.validUntil) + dayMs).toISOString().slice(0, 10)
+      : undefined;
+    return (
+      <div className="sdp-shell">
+        <header className="sdp-topbar">
+          <button type="button" className="sdp-back-btn" disabled={busy} onClick={() => { setError(''); setView('view'); }}>
+            <span aria-hidden="true">←</span> {isRenew ? 'Renew Subscription' : 'Assign Seat'}
+          </button>
+          <div className="sdp-topbar-actions">
+            <button type="button" className="sdp-btn-outline" disabled={busy} onClick={() => { setError(''); setView('view'); }}>Cancel</button>
+            <button type="submit" form="sdp-sub-form" className="sdp-btn-green"
+              disabled={busy || !chosenSeat || !subShift || !validFrom || !validUntil || (renewMinStart && validFrom < renewMinStart) || Number(feeAmount) <= 0}>
+              {busy ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </header>
+        <div className="sdp-summary-strip">
+          <div><span>Student Name</span><strong>{name || '—'}</strong></div>
+          <div><span>Phone Number</span><strong>{phone || '—'}</strong></div>
+          <div><span>Current Seat</span><strong>{activeSeat ? activeSeat.seat : 'Unassigned'}</strong></div>
+          <div><span>Last Subscription Duration</span><strong>{activeSeat?.validFrom && activeSeat?.validUntil ? `${formatDate(activeSeat.validFrom)} – ${formatDate(activeSeat.validUntil)}` : '—'}</strong></div>
+        </div>
+        <div className="sdp-body">
+          {error && <p className="portal-alert" role="alert">{error}</p>}
+          <form id="sdp-sub-form" className="sdp-sub-form-card" onSubmit={saveSubscription}>
+            <h3>{isRenew ? 'Renew Subscription' : 'New Subscription'}</h3>
+            {isRenew && renewMinStart && (
+              <p className="portal-muted" style={{ margin: '-0.25rem 0 0.75rem', fontSize: '0.82rem' }}>
+                Current subscription ends on <strong>{formatDate(activeSeat.validUntil)}</strong> — next subscription can start from <strong>{formatDate(renewMinStart)}</strong> onwards.
+              </p>
+            )}
+            {renewalMonths.length > 0 && (
+              <div className="student-renewal-options sdp-duration-pills" aria-label="Quick duration">
+                {renewalMonths.map((months) => {
+                  const end = renewalEnd(validFrom || renewMinStart || today, months);
+                  const presetPaise = renewalPrices?.[String(months)];
+                  return (
+                    <button key={months} type="button" className="portal-secondary" aria-pressed={validUntil === end}
+                      onClick={() => {
+                        const base = validFrom || renewMinStart || today;
+                        if (!validFrom) setValidFrom(base);
+                        setSelectedMonths(months);
+                        setValidUntil(renewalEnd(base, months));
+                        if (presetPaise) setFeeAmount(rupeeInput(presetPaise));
+                      }}>
+                      <strong>{months} {months === 1 ? 'month' : 'months'}{presetPaise ? ` · ₹${(presetPaise / 100).toFixed(0)}` : ''}</strong>
+                      <small>Until {formatDate(end)}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="sdp-form-grid">
+              <MembershipDatePicker label="Start Date" name="validFrom" value={validFrom} min={renewMinStart} today={today}
+                onChange={(value) => {
+                  setValidFrom(value);
+                  if (value && selectedMonths) setValidUntil(renewalEnd(value, selectedMonths));
+                }} />
+              <MembershipDatePicker label="End Date" name="validUntil" value={validUntil} min={validFrom} today={today}
+                onChange={(value) => {
+                  setValidUntil(value);
+                  setSelectedMonths(value && validFrom ? renewalMonths.find((m) => renewalEnd(validFrom, m) === value) ?? null : null);
+                }} />
+              {!isRenew && (
+                <SeatDropdown name="branch" label="Branch Admin" value={subBranch} below
+                  choices={branches.map((b) => ({ value: b, label: b }))}
+                  onChange={(nextBranch) => {
+                    setSubBranch(nextBranch);
+                    setSubSeatKey('');
+                  }} />
+              )}
+              <SeatDropdown name="shift" label="Shift" value={subShift} below disabled={!subBranch}
+                placeholder="Select shift"
+                choices={branchShifts.map((shiftName) => {
+                  const slotTiming = timingFor(subBranch, shiftName);
+                  return {
+                    value: shiftName,
+                    label: shiftDisplayName(shiftName),
+                    color: shiftColorKey(shiftName),
+                    pillNote: formatShiftRange(slotTiming, fullDayShift, shiftName),
+                    description: shiftHours(shiftName, slotTiming),
+                  };
+                })}
+                onChange={(nextShift) => {
+                  setSubShift(nextShift);
+                  if (!isRenew) setSubSeatKey('');
+                  setFeeAmount(rupeeInput(defaultFor(subBranch, nextShift)?.feePaise));
+                }} />
+              {isRenew && activeSeat ? (
+                <label className="sdp-readonly-field">
+                  <span>Seat No.</span>
+                  <div className="sdp-readonly-box">{activeSeat.seat} · {activeSeat.branch}</div>
+                </label>
+              ) : (
+                <SeatDropdown name="seatChoice" label={`Seat No. (${availableSeats.length} free)`} value={subSeatKey} below searchable
+                  disabled={!subBranch || !subShift || !availableSeats.length}
+                  placeholder={!subShift ? 'Select shift first' : 'Select seat'}
+                  choices={availableSeats.map(({ key, seat }) => ({ value: key, label: seat }))}
+                  onChange={setSubSeatKey} />
+              )}
+              <label className="sdp-fee-field">
+                <span>Total Fee (₹)</span>
+                <div className="sdp-fee-input-group">
+                  <input type="number" inputMode="decimal" min="0.01" max="9999999.99" step="0.01"
+                    value={feeAmount} onChange={(event) => setFeeAmount(event.target.value)} required />
+                  {defaultFee != null && (
+                    <button type="button" onClick={() => setFeeAmount(rupeeInput(defaultFee))}>
+                      Default ₹{(defaultFee / 100).toFixed(0)}
+                    </button>
+                  )}
+                </div>
+              </label>
+              <label className="sdp-readonly-field">
+                <span>Current Balance Due</span>
+                <div className="sdp-readonly-box">{amountLabel(duePaise || 0)}</div>
+              </label>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'edit') {
+    return (
+      <div className="sdp-shell">
+        <header className="sdp-topbar">
+          <button type="button" className="sdp-back-btn" disabled={busy} onClick={() => { setError(''); setView('view'); }}>
+            <span aria-hidden="true">←</span> Edit Student Profile
+          </button>
+          <div className="sdp-topbar-actions">
+            <button type="button" className="sdp-btn-outline" disabled={busy} onClick={() => { setError(''); setView('view'); }}>Cancel</button>
+            <button type="submit" form="sdp-edit-form" className="sdp-btn-green" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          </div>
+        </header>
+        <div className="sdp-body">
+          {error && <p className="portal-alert" role="alert">{error}</p>}
+          <form id="sdp-edit-form" className="sdp-sub-form-card" onSubmit={saveProfile}>
+            <div className="sdp-form-grid">
+              <label><span>Full name</span><input name="name" defaultValue={name} maxLength={80} required /></label>
+              <label><span>Email</span><input name="email" type="email" defaultValue={email} maxLength={254} required /></label>
+              <PhoneField label="Mobile number (optional)" name="phone" defaultValue={phone} nationalDigits />
+              <label><span>Age (optional)</span><input name="age" type="number" inputMode="numeric" min={1} max={120} step={1} defaultValue={student.age ?? ''} /></label>
+              <PhoneField label="Emergency contact (optional)" name="emergencyContact" defaultValue={student.emergencyContact} mobile={false} nationalDigits />
+              {branchOptions.length > 0 && (
+                <label><span>Preferred branch admin</span>
+                  <select name="intakeBranch" defaultValue={student.intakeBranch || activeSeat?.branch || branchOptions[0]}>
+                    {branchOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                </label>
+              )}
+              <label className="sdp-form-wide"><span>Address (optional)</span>
+                <textarea name="address" rows={2} maxLength={500} defaultValue={student.address ?? ''} />
+              </label>
+            </div>
+            {activeSeat && (
+              <div className="sdp-edit-sub-section">
+                <div className="sdp-edit-sub-head">
+                  <h4>Subscription Details</h4>
+                  <span className="sdp-edit-sub-seat">Seat {activeSeat.seat} · {activeSeat.branch}</span>
+                </div>
+                <div className="sdp-form-grid">
+                  <MembershipDatePicker label="Start Date" name="editValidFrom" value={editFrom} today={today}
+                    allowClear={false} required
+                    onChange={(next) => {
+                      setEditFrom(next);
+                      if (activeSeat.type === 'floating' || next > editUntil) setEditUntil(next);
+                    }} />
+                  {activeSeat.type !== 'floating' && (
+                    <MembershipDatePicker label="End Date" name="editValidUntil" value={editUntil} min={editFrom} today={today}
+                      allowClear={false} required onChange={setEditUntil} />
+                  )}
+                  <label><span>Shift</span>
+                    <select name="editShift" value={editShift} onChange={(event) => setEditShift(event.target.value)} required>
+                      {branchShifts.map((shiftOption) => (
+                        <option key={shiftOption} value={shiftOption}>{shiftDisplayName(shiftOption)}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label><span>Fee (₹)</span>
+                    <input name="editFeeAmount" type="number" inputMode="decimal" min="0.01" max="9999999.99" step="0.01"
+                      value={editFee} placeholder="Enter fee amount" onChange={(event) => setEditFee(event.target.value)} />
+                  </label>
+                </div>
+              </div>
+            )}
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'delete') {
+    return (
+      <div className="sdp-shell">
+        <header className="sdp-topbar">
+          <button type="button" className="sdp-back-btn" disabled={busy} onClick={() => { setError(''); setView('view'); }}>
+            <span aria-hidden="true">←</span> Delete Student Profile
+          </button>
+          <DialogClose label="Close student popup" disabled={busy} onClick={onClose} />
+        </header>
+        <div className="sdp-body">
+          <div className="sdp-sub-form-card sdp-delete-confirm">
+            <h3>Permanently delete {name || email}?</h3>
+            <p className="portal-muted">
+              {activeSeat ? `Their seat (${activeSeat.seat}) will become available again. ` : ''}
+              Their profile, attendance, and payment history will be removed and this cannot be undone.
+            </p>
+            {error && <p className="portal-alert" role="alert">{error}</p>}
+            <div className="sdp-delete-actions">
+              <button type="button" className="sdp-btn-outline" disabled={busy} onClick={() => { setError(''); setView('view'); }}>Cancel</button>
+              <button type="button" className="sdp-btn-red" disabled={busy} onClick={deleteProfile}>
+                <ActionIcon name="delete" /> {busy ? 'Deleting…' : 'Delete profile'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="sdp-shell">
+      <header className="sdp-topbar">
+        <div className="sdp-title-group">
+          <h2 id="student-detail-popup-title">{name || 'Student Profile'}</h2>
+          {activeSeat && (
+            <span className="shift-pill" data-shift-color={shiftColorKey(activeSeat.shift)}>
+              {shiftDisplayName(activeSeat.shift)} · {activeSeat.seat}
+            </span>
+          )}
+        </div>
+        <DialogClose label="Close student details" onClick={onClose} />
+      </header>
+      <div className="sdp-body sdp-body--with-bar">
+        {error && <p className="portal-alert" role="alert">{error}</p>}
+        {notice && <p className="portal-message" role="status">{notice}</p>}
+        <div className="sdp-columns">
+          {/* Column 1: Photo, Aadhaar, PAN */}
+          <aside className="sdp-col-media">
+            <h4>Image and Aadhaar</h4>
+            <div className="sdp-media-box">
+              {!photoMissing ? (
+                <a href={`/api/auth/owner/students/${_id}/photo`} target="_blank" rel="noopener noreferrer" title="Open student photo">
+                  <img src={`/api/auth/owner/students/${_id}/photo?v=${docVersion}`} alt={name} onError={() => setPhotoMissing(true)} />
+                </a>
+              ) : (
+                <span className="sdp-media-placeholder">{name?.trim().charAt(0).toUpperCase() || 'S'}</span>
+              )}
+            </div>
+            <small className="sdp-media-caption">Student Photo</small>
+
+            <div className="sdp-media-box">
+              {student.hasAadhaarPhoto && !aadhaarMissing ? (
+                <a href={`/api/auth/owner/students/${_id}/documents/aadhaar?v=${docVersion}`} target="_blank" rel="noopener noreferrer" title="Open Aadhaar card">
+                  <img src={`/api/auth/owner/students/${_id}/documents/aadhaar?v=${docVersion}`} alt="Aadhaar card" onError={() => setAadhaarMissing(true)} />
+                </a>
+              ) : (
+                <label className="sdp-media-upload">
+                  <span>+ Upload</span>
+                  <input type="file" accept={photoFileTypes} disabled={busy} onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) uploadDoc('aadhaar', file);
+                  }} />
+                </label>
+              )}
+            </div>
+            <small className="sdp-media-caption">Aadhaar Card</small>
+
+            <div className="sdp-media-box">
+              {student.hasPanPhoto && !panMissing ? (
+                <a href={`/api/auth/owner/students/${_id}/documents/pan?v=${docVersion}`} target="_blank" rel="noopener noreferrer" title="Open PAN card">
+                  <img src={`/api/auth/owner/students/${_id}/documents/pan?v=${docVersion}`} alt="PAN card" onError={() => setPanMissing(true)} />
+                </a>
+              ) : (
+                <label className="sdp-media-upload">
+                  <span>+ Upload</span>
+                  <input type="file" accept={photoFileTypes} disabled={busy} onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) uploadDoc('pan', file);
+                  }} />
+                </label>
+              )}
+            </div>
+            <small className="sdp-media-caption">PAN Card</small>
+          </aside>
+
+          {/* Column 2: Basic Details */}
+          <section className="sdp-card">
+            <h3 className="sdp-card-heading">Basic Details</h3>
+            <dl className="sdp-detail-list">
+              {basicRows.map(([label, value], index) => (
+                <div key={`${label}-${index}`}>
+                  <dt>{label}</dt>
+                  <dd data-missing={!value}>{value || 'Not provided'}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          {/* Column 3: Subscription Details */}
+          <section className="sdp-card">
+            <h3 className="sdp-card-heading">Subscription Details</h3>
+            {activeSeat ? (
+              <article className="sdp-sub-card sdp-sub-card--active">
+                <div className="sdp-sub-card-head">
+                  <div>
+                    <strong>Subscription 1</strong>
+                    <span className="sdp-sub-status" data-active={subscriptionStatus === 'Active'}>{subscriptionStatus}</span>
+                  </div>
+                </div>
+                <dl className="sdp-detail-list">
+                  <div><dt>Start and End Date</dt><dd>{formatDate(activeSeat.validFrom)} – {formatDate(activeSeat.validUntil)}</dd></div>
+                  <div>
+                    <dt>Shift</dt>
+                    <dd>
+                      <span className="shift-pill" data-shift-color={shiftColorKey(activeSeat.shift)}>
+                        {shiftDisplayName(activeSeat.shift)}
+                      </span>
+                    </dd>
+                  </div>
+                  <div><dt>Seat No.</dt><dd>{activeSeat.seat}</dd></div>
+                  <div><dt>Total Fee</dt><dd>{activeSeat.feePaise != null ? amountLabel(activeSeat.feePaise) : '—'}</dd></div>
+                  <div>
+                    <dt>Payment Status</dt>
+                    <dd>{membershipPaid ? 'Paid' : `Pending${duePaise ? ` (${amountLabel(duePaise)} due)` : ''}`}</dd>
+                  </div>
+                  <div>
+                    <dt>Payment Mode</dt>
+                    <dd data-missing={!paymentModeLabel ? 'true' : undefined}>{paymentModeLabel || 'Not recorded'}</dd>
+                  </div>
+                </dl>
+              </article>
+            ) : (
+              <div className="sdp-no-sub">
+                <p className="portal-muted">No active seat assigned.</p>
+                <button type="button" className="sdp-btn-green" onClick={() => enterRenewOrAssign('assign')}>
+                  Assign seat
+                </button>
+              </div>
+            )}
+
+            {pastSubscriptions.length > 0 && (
+              <div className="sdp-past-subs">
+                <h4>Previous Subscriptions</h4>
+                {pastSubscriptions.map((entry, idx) => {
+                  const term = entry.previous ?? entry.assignment;
+                  if (!term) return null;
+                  return (
+                    <article key={entry._id || idx} className="sdp-sub-card">
+                      <div className="sdp-sub-card-head">
+                        <strong>Subscription {idx + 2}</strong>
+                        <span className="sdp-sub-status" data-active="false">Past</span>
+                      </div>
+                      <dl className="sdp-detail-list sdp-detail-list--compact">
+                        {term.validFrom && term.validUntil && <div><dt>Dates</dt><dd>{formatDate(term.validFrom)} – {formatDate(term.validUntil)}</dd></div>}
+                        {term.seat && <div><dt>Seat / Shift</dt><dd>{term.seat} · {term.shift}</dd></div>}
+                        {term.feePaise != null && <div><dt>Fee</dt><dd>{amountLabel(term.feePaise)}</dd></div>}
+                      </dl>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* Floating Bottom Action Pill */}
+      <div className="sdp-floating-bar" role="group" aria-label="Student actions">
+        {activeSeat && activeSeat.type !== 'floating' ? (
+          <button type="button" className="sdp-pill-btn sdp-pill-btn--renew" onClick={() => enterRenewOrAssign('renew')}>
+            <span aria-hidden="true">↻</span> Renew
+          </button>
+        ) : (
+          <button type="button" className="sdp-pill-btn sdp-pill-btn--renew" onClick={() => enterRenewOrAssign('assign')}>
+            <span aria-hidden="true">+</span> Assign
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -2676,11 +5098,27 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
   const forShift = (entry, location, shift) =>
     entry.branch.toLowerCase() === location.toLowerCase() && entry.shift === shift;
   const defaultFor = (location, shift) => shiftDefaults.find((entry) => forShift(entry, location, shift));
-  const timingFor = (location, shift, person = student) => Object.values(person.shiftTimings ?? {}).find((entry) =>
-    forShift(entry, location, shift)) ?? defaultFor(location, shift);
-  const defaultFee = defaultFor(branch, selectedShift)?.feePaise;
+  const customTimingFor = (location, shift, person = student) => Object.values(person.shiftTimings ?? {}).find((entry) =>
+    forShift(entry, location, shift));
+  const timingFor = (location, shift, person = student) => customTimingFor(location, shift, person) ?? defaultFor(location, shift);
+  const shiftsForBranch = (location) => {
+    if (!location) return [];
+    const ordered = sortShifts(shifts);
+    const configured = ordered.filter((shift) => shiftDefaults.some((entry) => forShift(entry, location, shift)));
+    if (!configured.length) return ordered;
+    return ordered.filter((shift) => configured.includes(shift) ||
+      (assignment?.state !== 'vacated' && assignment?.branch?.toLowerCase() === location.toLowerCase() && assignment?.shift === shift));
+  };
+  const branchShifts = shiftsForBranch(branch);
+  const defaultTiming = defaultFor(branch, selectedShift);
+  const customTiming = customTimingFor(branch, selectedShift);
+  const hasCustomTiming = Boolean(customTiming && (!defaultTiming ||
+    customTiming.start !== defaultTiming.start || customTiming.end !== defaultTiming.end));
+  const defaultFee = defaultTiming?.feePaise;
   const timing = timingFor(branch, selectedShift);
   const activeTiming = draftTiming?.start && draftTiming?.end && draftTiming.start !== draftTiming.end ? draftTiming : timing;
+  const activeTimingMatchesDefault = Boolean(defaultTiming && activeTiming &&
+    activeTiming.start === defaultTiming.start && activeTiming.end === defaultTiming.end);
   const showTimingEditor = branch && selectedShift && selectedShift !== fullDayShift;
   const checkFrom = validFrom || today;
   const checkUntil = validUntil && validUntil >= checkFrom ? validUntil : checkFrom;
@@ -2862,9 +5300,8 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
               defaultValue={student.age ?? ''} /></label>
             <PhoneField label="Emergency contact (optional)" name="emergencyContact"
               defaultValue={student.emergencyContact} mobile={false} nationalDigits />
-            {branchOptions.length > 0 && <label>Preferred branch (optional)
-              <select name="intakeBranch" defaultValue={student.intakeBranch ?? ''}>
-                <option value="">Any branch</option>
+            {branchOptions.length > 0 && <label>Preferred branch admin
+              <select name="intakeBranch" defaultValue={student.intakeBranch || seat?.branch || branchOptions[0]}>
                 {branchOptions.map((option) => <option key={option} value={option}>{option}</option>)}
               </select>
             </label>}
@@ -2887,7 +5324,7 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
           </header>
           <p>
             Permanently delete <strong>{name || email}</strong>{email && name ? ` (${email})` : ''}?{' '}
-            {seat ? `Their seat (${seat.seat} · ${seat.floor ?? defaultSeatFloor}) will become available again. ` : ''}
+            {seat ? `Their seat (${seat.seat}) will become available again. ` : ''}
             Their profile, attendance, and payment history will be removed and this cannot be undone.
           </p>
           {profileError && <p className="portal-alert" role="alert">{profileError}</p>}
@@ -2918,12 +5355,14 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
               ['Mobile number', phone],
               ['Contact email', email],
               ['Emergency contact', student.emergencyContact && '+91 ' + student.emergencyContact],
-              ['Extra registration field', student.registrationAnswer],
               ['Age', student.age],
               ['Address', student.address],
-              ['Preferred branch', student.intakeBranch],
-            ].map(([label, value]) => (
-              <div key={label}>
+              ['Preferred branch admin', student.intakeBranch],
+              ...((student.registrationFields ?? []).map((entry) => [entry.label, formatCustomFieldValue(entry.value)])),
+              ...(!(student.registrationFields?.length) && student.registrationAnswer
+                ? [['Extra registration field', student.registrationAnswer]] : []),
+            ].map(([label, value], index) => (
+              <div key={label + '-' + index}>
                 <dt>{label}</dt>
                 <dd data-missing={!value}>{value || 'Not provided'}</dd>
               </div>
@@ -2958,8 +5397,8 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
           </div>
           {seat ? (
             <dl className="student-assignment-overview">
-              <div><dt>Branch</dt><dd>{seat.branch}</dd></div>
-              <div><dt>Seat</dt><dd>{seat.seat} · {seat.floor ?? defaultSeatFloor}</dd></div>
+              <div><dt>Branch Admin</dt><dd>{seat.branch}</dd></div>
+              <div><dt>Seat</dt><dd>{seat.seat}</dd></div>
               <div><dt>Shift</dt><dd>{seat.shift}</dd><small>{shiftHours(seat.shift, timingFor(seat.branch, seat.shift))}</small></div>
               <div><dt>Valid from</dt><dd>{seat.validFrom ? formatDate(seat.validFrom) : 'Not set'}</dd></div>
               <div><dt>Valid until</dt><dd>{seat.validUntil ? formatDate(seat.validUntil) : 'Not set'}</dd></div>
@@ -2982,7 +5421,7 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
           <h3 id="remove-assignment-title">Remove assignment</h3>
           <DialogClose onClick={() => removeAssignmentDialog.current.close()} disabled={working} />
         </header>
-        {seatToRemove && <p>Release seat {seatToRemove.seat} on {seatToRemove.floor ?? defaultSeatFloor} for {name} ({seatToRemove.shift} shift)? The seat will be available for booking. Recorded payments stay in the student’s history.</p>}
+        {seatToRemove && <p>Release seat {seatToRemove.seat} for {name} ({seatToRemove.shift} shift)? The seat will be available for booking. Recorded payments stay in the student’s history.</p>}
         {failure && <p className="portal-alert" role="alert">{failure}</p>}
         <form className="student-profile-footer" onSubmit={(event) => handle(event, removeAssignment, ({ student }) => {
           updateStudent(student);
@@ -3029,17 +5468,29 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
           <fieldset className="student-assignment-group">
             <legend>Seat location</legend>
             <div className="student-assignment-fields student-assignment-fields--location">
-              <SeatDropdown name="branch" label="Branch" value={branch} below disabled={!branches.length}
-                placeholder={seats ? undefined : 'Loading branches…'} choices={branches.map((name) => ({ value: name, label: name }))}
+              <SeatDropdown name="branch" label="Branch Admin" value={branch} below disabled={!branches.length || Boolean(seat)}
+                placeholder={seats ? undefined : 'Loading branch admins…'} choices={branches.map((name) => ({ value: name, label: name }))}
                 onChange={(name) => {
+                  const nextShift = shiftsForBranch(name).includes(selectedShift) ? selectedShift : '';
                   setBranch(name);
+                  setSelectedShift(nextShift);
                   setSelectedSeat('');
                   setDraftTiming(null);
-                  if (!seat?.feePaise) setFeeAmount(rupeeInput(defaultFor(name, selectedShift)?.feePaise));
+                  if (!seat?.feePaise) setFeeAmount(rupeeInput(defaultFor(name, nextShift)?.feePaise));
                 }} />
+              {seat && <input type="hidden" name="branch" value={branch} />}
               <SeatDropdown name="shift" label="Shift" value={selectedShift} below disabled={!branch}
-                placeholder={branch ? 'Select shift' : 'Select branch first'}
-                choices={shifts.map((shift) => ({ value: shift, label: shift, description: shiftHours(shift, timingFor(branch, shift)) }))}
+                placeholder={branch ? 'Select shift' : 'Select branch admin first'}
+                choices={branchShifts.map((shift) => {
+                  const slotTiming = timingFor(branch, shift);
+                  return {
+                    value: shift,
+                    label: shift,
+                    color: shiftColorKey(shift),
+                    pillNote: formatShiftRange(slotTiming, fullDayShift, shift),
+                    description: shiftHours(shift, slotTiming),
+                  };
+                })}
                 onChange={(shift) => {
                   setSelectedShift(shift);
                   setDraftTiming(null);
@@ -3047,30 +5498,48 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
                 }} />
             </div>
             {selectedShift && <div className="student-shift-timing" key={branch + selectedShift + timing?.start + timing?.end}>
-              <p>{selectedShift} · {shiftHours(selectedShift, activeTiming)}</p>
+              <div className="student-shift-timing-header">
+                <p className="student-shift-timing-title">
+                  <span className="shift-pill" data-shift-color={shiftColorKey(selectedShift)}>{selectedShift}</span>
+                  <span>{shiftHours(selectedShift, activeTiming)}</span>
+                </p>
+                {showTimingEditor && <small className="portal-muted">
+                  {!activeTimingMatchesDefault && defaultTiming
+                    ? `Custom time · Default: ${shiftHours(selectedShift, defaultTiming)}`
+                    : activeTimingMatchesDefault
+                      ? 'Using branch shift default'
+                      : 'Set custom hours for this student'}
+                </small>}
+              </div>
               {showTimingEditor && <ShiftTimingFields timing={timing} working={working} onTimingChange={setDraftTiming} />}
+              {showTimingEditor && hasCustomTiming && defaultTiming && (
+                <button type="submit" form="student-shift-reset-form" className="portal-secondary student-shift-reset" disabled={working}>
+                  Use shift default ({shiftHours(selectedShift, defaultTiming)})
+                </button>
+              )}
             </div>}
             <div className="student-assignment-fields student-assignment-seat-row">
               <SeatDropdown name="seatChoice"
                 label={branch && selectedShift ? `Seat (${availableSeats.length} free for selected time)` : 'Seat'}
                 value={effectiveSelectedSeat} below searchable
-                disabled={!branch || !selectedShift || !availableSeats.length}
-                placeholder={!branch ? 'Select branch first' : !selectedShift ? 'Select shift first' : !availableSeats.length ? 'No seats available for this time' : 'Select seat'}
+                disabled={!branch || !selectedShift || !availableSeats.length || Boolean(seat)}
+                placeholder={!branch ? 'Select branch admin first' : !selectedShift ? 'Select shift first' : !availableSeats.length ? 'No seats available for this time' : 'Select seat'}
                 emptyMessage="No seats available for this time"
-                choices={availableSeats.map(({ key, floor, seat, type }) => ({
+                choices={availableSeats.map(({ key, seat, type }) => ({
                   value: key,
-                  label: `${seat} · ${floor}`,
+                  label: seat,
                   ...(type === 'floating' && { description: 'Floating (single-day)' }),
                 }))}
                 onChange={setSelectedSeat} />
               <input type="hidden" name="seat" value={selectedLocation?.seat ?? ''} />
               <input type="hidden" name="floor" value={selectedLocation?.floor ?? ''} />
-              {showTimingEditor && activeTiming?.start && activeTiming?.end && <>
+              {showTimingEditor && activeTiming?.start && activeTiming?.end && (!activeTimingMatchesDefault || hasCustomTiming) && <>
                 <input type="hidden" name="shiftStart" value={activeTiming.start} />
                 <input type="hidden" name="shiftEnd" value={activeTiming.end} />
               </>}
             </div>
-            {seats?.length === 0 && <p className="portal-muted">Add a branch and seat under <a href="#bookings" onClick={() => assignmentDialog.current.close()}>Seats</a> first.</p>}
+            {seat && <p className="portal-muted">This student is already assigned to seat {seat.seat}. Remove the current assignment to assign a different seat.</p>}
+            {seats?.length === 0 && <p className="portal-muted">Add a branch admin and seat under <a href="#bookings" onClick={() => assignmentDialog.current.close()}>Seats</a> first.</p>}
           </fieldset>
           <fieldset className="student-assignment-group">
             <legend>Membership validity</legend>
@@ -3117,11 +5586,11 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
             <label>Amount (₹)<input name="feeAmount" type="number" inputMode="decimal" min="0.01" max="9999999.99"
               step="0.01" value={feeAmount} onChange={(event) => setFeeAmount(event.target.value)} required /></label>
             {defaultFee && <button type="button" className="portal-secondary"
-              onClick={() => setFeeAmount(rupeeInput(defaultFee))}>Use branch default</button>}
+              onClick={() => setFeeAmount(rupeeInput(defaultFee))}>Use branch admin default</button>}
             <p className="portal-muted">Confirm payment after the fee is received.</p>
           </fieldset>
           {selectedLocation && selectedShift && <section className="student-seat-periods" aria-label="Seat availability">
-            <h4>{selectedLocation.floor} · Seat {selectedLocation.seat} · {selectedShift} availability</h4>
+            <h4>Seat {selectedLocation.seat} · {selectedShift} availability</h4>
             {hasConflict && <p className="portal-alert" role="status">This seat is already booked or reserved for part of the selected dates.</p>}
             {bookings.length ? <ul>
               {bookings.map((booking) => <li key={booking._id}>
@@ -3144,10 +5613,21 @@ function StudentWorkspaceDetail({ student, students, seats, shifts, working, fai
         {showTimingEditor && <form id="student-shift-hours-form"
           onSubmit={(event) => handle(event, 'owner/students/' + _id + '/shift-timing', ({ student }) => {
             updateStudent(student);
+            setDraftTiming(null);
             setMessage('Student shift timing saved.');
           })}>
             <input type="hidden" name="branch" value={branch} />
             <input type="hidden" name="shift" value={selectedShift} />
+        </form>}
+        {showTimingEditor && hasCustomTiming && defaultTiming && <form id="student-shift-reset-form"
+          onSubmit={(event) => handle(event, 'owner/students/' + _id + '/shift-timing', ({ student }) => {
+            updateStudent(student);
+            setDraftTiming(null);
+            setMessage('Shift timing reset to branch default.');
+          })}>
+            <input type="hidden" name="branch" value={branch} />
+            <input type="hidden" name="shift" value={selectedShift} />
+            <input type="hidden" name="reset" value="true" />
         </form>}
       </dialog>
 
@@ -3180,21 +5660,32 @@ function QrLink({ url, label, payment = false, preview = false, downloadName }) 
     return () => { active = false; };
   }, [url]);
 
-  return <div className="portal-qr">
-    {image?.url === url && <img src={image.src} alt={label} />}
-    {downloadName && image?.url === url && <div className="portal-qr-actions">
-      <a href={image.src} download={downloadName} className="portal-secondary">Download QR</a>
-    </div>}
+  return <div className="portal-qr" data-preview={preview ? 'true' : undefined}>
+    {image?.url === url && (
+      <div className="portal-qr-frame">
+        <img src={image.src} alt={label} />
+      </div>
+    )}
+    {preview && downloadName && image?.url === url && (
+      <div className="portal-qr-actions">
+        <a href={image.src} download={downloadName} className="portal-primary portal-qr-btn">Download QR</a>
+      </div>
+    )}
     {preview && image?.url !== url && <p className="portal-muted" role="status">
       {failedUrl === url ? 'QR preview could not be generated.' : 'Generating QR preview…'}
     </p>}
     {!preview && <div className="portal-qr-address">
       <p>{payment ? 'Scan with your UPI app or open UPI on this device.' :
-        image?.url === url ? 'Scan the QR code or open the link.' : 'Open the link.'}</p>
-      <a href={url}>{payment ? 'Open UPI app' : url}</a>
+        image?.url === url ? 'Scan the QR code or open the link below.' : 'Open the link below.'}</p>
+      <a className="portal-qr-url" href={url} target="_blank" rel="noopener noreferrer">
+        {payment ? 'Open UPI app' : url}
+      </a>
       <div className="portal-qr-actions">
-        <button type="button" className="portal-secondary" onClick={copyLink}>Copy link</button>
-        <span role="status">{copyResult?.url === url ? copyResult.message : ''}</span>
+        {downloadName && image?.url === url && (
+          <a href={image.src} download={downloadName} className="portal-primary portal-qr-btn">Download QR</a>
+        )}
+        <button type="button" className="portal-secondary portal-qr-btn" onClick={copyLink}>Copy link</button>
+        {copyResult?.url === url && <span className="portal-qr-status" role="status">{copyResult.message}</span>}
       </div>
     </div>}
   </div>;

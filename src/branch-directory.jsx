@@ -8,6 +8,7 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
   const dialog = useRef(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [canForceDelete, setCanForceDelete] = useState(false);
   const [notice, setNotice] = useState('');
   const [staffAccounts, setStaffAccounts] = useState(null);
   const [staffError, setStaffError] = useState('');
@@ -44,6 +45,7 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
 
   function open(mode, entry = {}) {
     setError('');
+    setCanForceDelete(false);
     setNotice('');
     setStaffSearch('');
     setSelectedStaff(mode === 'edit' ? staffForBranch(entry.name, entry.staff ?? []) : []);
@@ -61,16 +63,16 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
 
   const deleting = action?.mode === 'delete';
   const editing = action?.mode === 'edit';
-  const title = deleting ? 'Delete branch' : editing ? 'Edit branch' : 'Create branch';
+  const title = deleting ? 'Delete branch admin' : editing ? 'Edit branch admin' : 'Create branch admin';
 
-  async function submit(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
+  async function submit(event, force = false) {
+    event?.preventDefault();
+    const form = event?.currentTarget;
     setSaving(true);
     setError('');
     try {
       const values = deleting
-        ? { name: action.entry.name }
+        ? { name: action.entry.name, ...(force && { force: true }) }
         : {
           ...Object.fromEntries(new FormData(form)),
           ...(editing && { previousName: action.entry.name }),
@@ -79,7 +81,11 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
       const path = action.mode === 'create' ? 'owner/branches' : 'owner/branches/' + action.mode;
       const branch = await request(path, values);
       const previousName = editing ? action.entry.name : undefined;
-      if (!deleting && Array.isArray(branch.staff)) {
+      if (deleting && force) {
+        setStaffAccounts((current) => current && current.map((person) =>
+          person.branch?.toLowerCase() === action.entry.name.toLowerCase()
+            ? { ...person, branch: '' } : person));
+      } else if (!deleting && Array.isArray(branch.staff)) {
         const assigned = new Set(branch.staff);
         setStaffAccounts((current) => current && current.map((person) => {
           if (assigned.has(person.email)) return { ...person, branch: branch.name };
@@ -91,10 +97,14 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
         }));
       }
       onChange(branch, deleting, previousName);
+      setCanForceDelete(false);
       dialog.current.close();
       setNotice(branch.name + (deleting ? ' deleted.' : editing ? ' updated.' : ' created.'));
     } catch (problem) {
       setError(problem.message);
+      if (deleting && /linked to seats|cannot be deleted/i.test(problem.message)) {
+        setCanForceDelete(true);
+      }
     } finally {
       setSaving(false);
     }
@@ -107,15 +117,14 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
 
   return <section className="branch-directory" aria-labelledby="branches-title">
     <header className="branch-directory-heading workspace-heading">
-      <div><h1 id="branches-title">Branches</h1><p>{names.length} {names.length === 1 ? 'branch' : 'branches'} in your workspace</p></div>
-      <button className="portal-primary" aria-haspopup="dialog" onClick={() => open('create')}><ActionIcon name="add" />Create branch</button>
+      <div><h1 id="branches-title">Branch Admin</h1><p>{names.length} {names.length === 1 ? 'branch admin' : 'branch admins'} in your workspace</p></div>
+      <button className="portal-primary" aria-haspopup="dialog" onClick={() => open('create')}><ActionIcon name="add" />Create branch admin</button>
     </header>
     {notice && <p className="portal-message" role="status">{notice}</p>}
-    {names.length === 0 && <p className="portal-card">{branchFilter ? 'No configured branch matches this filter.' : 'Create your first branch to start adding seats and assigning staff.'}</p>}
+    {names.length === 0 && <p className="portal-card">{branchFilter ? 'No configured branch admin matches this filter.' : 'Create your first branch admin to start adding seats and assigning management.'}</p>}
     <div className="branch-cards">{names.map((name) => {
       const entry = entries.get(name) ?? { name };
       const inventory = seats?.filter((seat) => seat.branch === name);
-      const floors = new Set(inventory?.map((seat) => seat.floor).filter(Boolean));
       const assignedStaff = staffForBranch(name, entry.staff ?? []);
       return <article className="branch-card" key={name}>
         <header><span className="branch-monogram" aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</span><h2>{name}</h2></header>
@@ -123,12 +132,12 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
           <div><dt>Address</dt><dd>{entry.address || '—'}</dd></div>
           <div><dt>Contact person</dt><dd>{entry.contactPerson || '—'}</dd></div>
           <div><dt>Mobile</dt><dd>{entry.phone ? <a href={'tel:+91' + entry.phone}>{entry.phone}</a> : '—'}</dd></div>
-          <div><dt>Staff</dt><dd>{assignedStaff.length ? <ul className="branch-staff-list">{assignedStaff.map((email) => {
+          <div><dt>Management</dt><dd>{assignedStaff.length ? <ul className="branch-staff-list">{assignedStaff.map((email) => {
             const person = staffByEmail.get(email);
             return <li key={email} title={email}>{person?.name || email}</li>;
           })}</ul> : '—'}</dd></div>
         </dl>
-        <footer><span>Floors <b>{inventory ? floors.size : '—'}</b></span><span>Seats <b>{inventory?.length ?? '—'}</b></span><span>Staff <b>{assignedStaff.length}</b></span></footer>
+        <footer><span>Seats <b>{inventory?.length ?? '—'}</b></span><span>Management <b>{assignedStaff.length}</b></span></footer>
         <div className="branch-actions">
           <button type="button" className="portal-secondary portal-icon-button" aria-haspopup="dialog"
             title={'Edit ' + name} aria-label={'Edit ' + name} onClick={() => open('edit', entry)}><ActionIcon name="edit" /></button>
@@ -142,22 +151,22 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
       <header className="dialog-heading"><h2 id="create-branch-title">{title}</h2>
         <DialogClose disabled={saving} onClick={() => dialog.current.close()} /></header>
       <form className="portal-form" onSubmit={submit}>
-        {deleting ? <p>Delete <strong>{action.entry.name}</strong> from your branches?</p> : <>
-        <label>Branch name<input name="name" defaultValue={action.entry.name} autoFocus required maxLength={80} placeholder="e.g. Satellite" /></label>
+        {deleting ? <p>Delete <strong>{action.entry.name}</strong> from your branch admins?</p> : <>
+        <label>Branch admin name<input name="name" defaultValue={action.entry.name} autoFocus required maxLength={80} placeholder="e.g. Satellite" /></label>
         <label>Address (optional)<textarea name="address" defaultValue={action.entry.address} rows={2} maxLength={300} placeholder="Street, area and city" /></label>
         <div className="branch-contact-fields">
           <label>Contact person (optional)<input name="contactPerson" defaultValue={action.entry.contactPerson} maxLength={80} /></label>
           <PhoneField label="Mobile (optional)" name="phone" defaultValue={action.entry.phone} />
         </div>
         <fieldset className="branch-staff-picker">
-          <legend>Staff members ({selectedStaff.length} selected)</legend>
+          <legend>Management members ({selectedStaff.length} selected)</legend>
           {staffError ? <p className="portal-alert" role="alert">{staffError}</p>
-            : staffAccounts === null ? <p className="portal-muted">Loading staff accounts…</p>
-            : !staffAccounts.length ? <p className="portal-muted">No staff accounts yet. Add staff under Staff to assign them here.</p>
+            : staffAccounts === null ? <p className="portal-muted">Loading management accounts…</p>
+            : !staffAccounts.length ? <p className="portal-muted">No management accounts yet. Add management under Management to assign them here.</p>
             : <>
               {staffAccounts.length > 4 && <input type="search" value={staffSearch} onChange={(event) => setStaffSearch(event.target.value)}
-                placeholder="Search staff by name, email or branch" aria-label="Search staff by name, email or branch" />}
-              {!visibleStaffOptions.length ? <p className="portal-muted">No staff accounts match your search.</p>
+                placeholder="Search management by name, email or branch admin" aria-label="Search management by name, email or branch admin" />}
+              {!visibleStaffOptions.length ? <p className="portal-muted">No management accounts match your search.</p>
                 : <div className="branch-staff-options">{visibleStaffOptions.map((person) => {
                   const checked = selectedStaff.includes(person.email);
                   const currentBranch = person.branch || '';
@@ -177,11 +186,19 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
             </>}
         </fieldset>
         </>}
-        {error && <p className="portal-alert" role="alert">{error}</p>}
-        <footer><button type="button" className="portal-secondary" disabled={saving} onClick={() => dialog.current.close()}>Cancel</button>
-          <button className={deleting ? 'portal-primary ui-danger' : 'portal-primary'} disabled={saving}>
-            {deleting && <ActionIcon name="delete" />}{saving ? 'Saving…' : editing ? 'Save changes' : title}
-          </button></footer>
+        {error && <p className="portal-alert" role="alert">{error}{canForceDelete && ' Deleting anyway will remove this branch admin, its seats and shift defaults, and unlink assigned management and students (payment history stays safe).'}</p>}
+        <footer>
+          <button type="button" className="portal-secondary" disabled={saving} onClick={() => dialog.current.close()}>Cancel</button>
+          {deleting && canForceDelete ? (
+            <button type="button" className="portal-primary ui-danger" disabled={saving} onClick={() => submit(null, true)}>
+              <ActionIcon name="delete" />{saving ? 'Deleting…' : 'Delete anyway'}
+            </button>
+          ) : (
+            <button className={deleting ? 'portal-primary ui-danger' : 'portal-primary'} disabled={saving}>
+              {deleting && <ActionIcon name="delete" />}{saving ? 'Saving…' : editing ? 'Save changes' : title}
+            </button>
+          )}
+        </footer>
       </form>
     </dialog>}
   </section>;

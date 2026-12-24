@@ -2,17 +2,26 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { DialogClose } from './dialog-close.jsx';
 import { ActionIcon } from './action-icon.jsx';
 import { MembershipDatePicker } from './membership-date-picker.jsx';
+import { PhoneField } from './phone-field.jsx';
+import { indianMobileMessage, normalizeIndianMobile } from './shared/indian-phone.mjs';
 import { bookingsOverlap, dayMs, fullDayShift as fullDay } from './shared/booking-times.mjs';
-import { defaultSeatFloor, seatKey, seatMapPosition } from './shared/seat-identity.mjs';
+import { defaultSeatFloor, mapRowCode, mapRowNumber, maxMapRow, seatKey, seatMapPosition } from './shared/seat-identity.mjs';
+import { formatShiftRange, shiftColorKey, shiftDisplayName, sortShifts } from './shift-colors.js';
 
+const allShifts = 'all';
 const statusLabel = { free: 'Free', booked: 'Booked', ending: 'Ending soon', reserved: 'Reserved' };
 const sameText = (left, right) => left.toLowerCase() === right.toLowerCase();
 const weekdayFormat = new Intl.DateTimeFormat('en-IN', { weekday: 'short', timeZone: 'UTC' });
 const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'full', timeZone: 'UTC' });
 const shortDateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'UTC' });
-const mapRows = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const numberedSeatLabel = /^([a-z])-?([1-9]\d{0,2})$/i;
-const shiftLabels = { [fullDay]: '24 hr' };
+const shiftLabels = {
+  [fullDay]: 'Full Day Shift',
+  Morning: 'Morning Shift',
+  Afternoon: 'Afternoon Shift',
+  Evening: 'Evening Shift',
+  Night: 'Night Shift',
+};
 const shiftIconPaths = {
   Morning: 'M12 3v2m0 14v2m9-9h-2M5 12H3m15.36-6.36-1.41 1.41M7.05 16.95l-1.41 1.41m12.72 0-1.41-1.41M7.05 7.05 5.64 5.64M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
   Afternoon: 'M12 4a8 8 0 1 0 8 8h-8V4Z',
@@ -33,17 +42,69 @@ function seatRows(seats) {
   const other = [];
   for (const seat of seats) {
     const position = seatMapPosition(seat);
-    if (!position || positions.has(position.row + position.column)) {
+    const rowNumber = position && mapRowNumber(position.row);
+    const positionKey = rowNumber ? `${rowNumber}:${position.column}` : '';
+    if (!positionKey || positions.has(positionKey)) {
       other.push(seat);
       continue;
     }
-    positions.set(position.row + position.column, { ...seat, ...position });
+    positions.set(positionKey, { ...seat, ...position, rowNumber });
   }
   const columns = Math.max(1, ...Array.from(positions.values(), ({ column }) => column));
-  const rows = Array.from(mapRows, (row) =>
-    Array.from(positions.values()).filter((seat) => seat.row === row).sort((a, b) => a.column - b.column))
-    .filter((row) => row.length > 0);
+  const grouped = new Map();
+  for (const seat of positions.values()) {
+    if (!grouped.has(seat.rowNumber)) grouped.set(seat.rowNumber, []);
+    grouped.get(seat.rowNumber).push(seat);
+  }
+  const rows = Array.from(grouped.entries())
+    .sort(([first], [second]) => first - second)
+    .map(([, entries]) => entries.sort((a, b) => a.column - b.column));
   return { rows, columns, other };
+}
+
+function seatSections(seats) {
+  const groups = new Map();
+  const other = [];
+  for (const seat of seats) {
+    const match = numberedSeatLabel.exec(seat.seat);
+    if (!match) {
+      other.push(seat);
+      continue;
+    }
+    const prefix = match[1].toUpperCase();
+    if (!groups.has(prefix)) groups.set(prefix, []);
+    groups.get(prefix).push({ seat, number: Number(match[2]) });
+  }
+  const sections = Array.from(groups.entries())
+    .sort(([first], [second]) => first.localeCompare(second, undefined, { numeric: true, sensitivity: 'base' }))
+    .map(([prefix, entries]) => {
+      const seatList = entries
+        .sort((first, second) => first.number - second.number)
+        .map(({ seat }) => seat);
+      const { rows: groupedRows, columns: groupedColumns, other: unpositioned } = seatRows(seatList);
+      return {
+        id: prefix,
+        label: `Section ${prefix}`,
+        seats: seatList,
+        rows: groupedRows,
+        columns: Math.max(1, groupedColumns),
+        other: unpositioned,
+      };
+    });
+  if (other.length) {
+    const sorted = [...other].sort((first, second) =>
+      (first.seat ?? '').localeCompare(second.seat ?? '', undefined, { numeric: true, sensitivity: 'base' }));
+    const { rows: groupedRows, columns: groupedColumns, other: unpositioned } = seatRows(sorted);
+    sections.push({
+      id: 'other',
+      label: 'Other seats',
+      seats: sorted,
+      rows: groupedRows,
+      columns: Math.max(1, groupedColumns),
+      other: unpositioned,
+    });
+  }
+  return sections;
 }
 
 function seatStatus(occupants, day) {
@@ -54,12 +115,29 @@ function seatStatus(occupants, day) {
     ? 'ending' : 'booked';
 }
 
+function seatShiftColor(occupants) {
+  if (!occupants.length) return 'free';
+  const distinctShifts = [...new Set(occupants.map(({ assignment }) => assignment.shift))];
+  return distinctShifts.length > 1 ? 'multiple' : shiftColorKey(distinctShifts[0]);
+}
+
+function seatTimingHint(seatOccupants, fallbackTiming) {
+  if (!seatOccupants.length) return 'Available';
+  return seatOccupants.map(({ name, assignment, bookingTiming }) => {
+    const timing = bookingTiming ?? fallbackTiming(assignment.shift);
+    const range = formatShiftRange(timing, fullDay, assignment.shift);
+    return `${assignment.shift}${range ? ` (${range})` : ''} — ${name}`;
+  }).join(', ');
+}
+
 export function SeatDropdown({ label, name, value, choices, onChange, below = false, disabled = false,
-  placeholder, searchable = false, emptyMessage = 'No matching seats' }) {
+  placeholder, searchable = false, searchPlaceholder = 'Find seat', emptyMessage = 'No matching seats',
+  noMatchesMessage = 'No matching seats' }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const trigger = useRef(null);
+  const selectedOption = choices.find((option) => option.value === value);
   const search = query.trim().toLowerCase();
   const visibleChoices = search ? choices.filter(({ label, description }) =>
     (label + ' ' + (description ?? '')).toLowerCase().includes(search)) : choices;
@@ -83,19 +161,31 @@ export function SeatDropdown({ label, name, value, choices, onChange, below = fa
         aria-controls={open ? id + '-options' : undefined}
         aria-labelledby={id + '-label ' + id + '-value'}
         disabled={disabled} onClick={() => { setQuery(''); setOpen((current) => !current); }}>
-        <span id={id + '-value'}>{choices.find((option) => option.value === value)?.label ?? placeholder ?? 'Select ' + label.toLowerCase()}</span>
+        <span id={id + '-value'}>
+          {selectedOption
+            ? selectedOption.color
+              ? <span className="shift-pill shift-pill--trigger" data-shift-color={selectedOption.color}>
+                  {selectedOption.label}
+                  {selectedOption.pillNote && <span className="shift-pill-note"> ({selectedOption.pillNote})</span>}
+                </span>
+              : selectedOption.label
+            : placeholder ?? 'Select ' + label.toLowerCase()}
+        </span>
       </button>
       {open && !disabled && <div className={`seat-dropdown-options${below ? ' seat-dropdown-options--below' : ''}${searchable ? ' seat-dropdown-options--compact' : ''}`}
         id={id + '-options'} role="group" aria-labelledby={id + '-label'}>
         {searchable && <div className="seat-dropdown-search">
-          <input type="search" aria-label={`Search ${label.toLowerCase()} options`} placeholder="Find seat or floor"
+          <input type="search" aria-label={`Search ${label.toLowerCase()} options`} placeholder={searchPlaceholder}
             value={query} onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} />
         </div>}
-        {visibleChoices.length === 0 && <small className="seat-dropdown-empty">{choices.length ? 'No matching seats' : emptyMessage}</small>}
+        {visibleChoices.length === 0 && <small className="seat-dropdown-empty">{choices.length ? noMatchesMessage : emptyMessage}</small>}
         {visibleChoices.map((option) => <button key={option.value} type="button" aria-pressed={option.value === value}
           onClick={() => { onChange(option.value); close(); }}>
-          <strong>{option.label}</strong>
+          <strong className={option.color ? 'seat-dropdown-option-label' : undefined}>
+            {option.color && <span className="shift-dot" data-shift-color={option.color} aria-hidden="true" />}
+            {option.label}
+          </strong>
           {option.description && <small>{option.description}</small>}
         </button>)}
       </div>}
@@ -103,17 +193,23 @@ export function SeatDropdown({ label, name, value, choices, onChange, below = fa
   </div>;
 }
 
-const rowChoices = Array.from(mapRows, (row, index) => ({ value: row, label: String(index + 1) }));
 const seatTypes = [
   { value: 'fixed', label: 'Fixed', description: 'Assigned for a membership period' },
   { value: 'floating', label: 'Floating', description: 'Booked for a single date' },
 ];
 
-export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, onFees, branch, onBranchChange,
-  registeredBranches = [], shiftDefaults = [] }) {
+export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, onStudentSelect, branch, onBranchChange,
+  registeredBranches = [], shiftDefaults = [], QrLink, canSeatQr = false,
+  registrationSettings, RegistrationFormBody, collectRegistrationPayload }) {
   const [data, setData] = useState(null);
-  const [filters, setFilters] = useState({ floorBranch: '', floor: '', date: '', shift: 'Morning' });
+  const [filters, setFilters] = useState({ floorBranch: '', floor: '', date: '', shift: allShifts });
   const [selected, setSelected] = useState('');
+  const [assigningShift, setAssigningShift] = useState('');
+  const [addingStudent, setAddingStudent] = useState(false);
+  const [lockedStudentId, setLockedStudentId] = useState('');
+  const [seatQr, setSeatQr] = useState(null);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrBusy, setQrBusy] = useState(false);
   const [studentId, setStudentId] = useState('');
   const [failure, setFailure] = useState('');
   const [message, setMessage] = useState('');
@@ -121,6 +217,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
   const [setup, setSetup] = useState(null);
   const setupDialog = useRef(null);
   const deleteDialog = useRef(null);
+  const seatDialog = useRef(null);
   const [deletion, setDeletion] = useState(null);
   const setupCount = Number(setup?.count ?? 0);
   const setupRowWidth = Number(setup?.seatsPerRow || 1);
@@ -160,13 +257,21 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
   const timings = new Map((data?.shiftDefaults ?? shiftDefaults)
     .filter((entry) => sameText(entry.branch, activeBranch)).map((entry) => [entry.shift, entry]));
   const currentSeats = branchSeats.filter((seat) => seat.floor === floor);
-  const setupSeats = setup ? (data?.seats ?? []).filter((seat) =>
-    sameText(seat.branch, setup.branch.trim()) && sameText(seat.floor, setup.floor.trim())) : [];
+  const setupBranchSeats = setup ? (data?.seats ?? []).filter((seat) => sameText(seat.branch, setup.branch.trim())) : [];
+  const setupFloor = setup?.floor?.trim() || setupBranchSeats[0]?.floor || defaultSeatFloor;
+  const setupSeats = setup ? setupBranchSeats.filter((seat) => sameText(seat.floor, setupFloor)) : [];
   const setupLayout = seatRows(setupSeats);
-  const usedRows = new Set(setupLayout.rows.map(([seat]) => seat.row));
-  const lastRow = mapRows.indexOf(setupLayout.rows.at(-1)?.[0].row ?? '-');
-  const setupRow = setup?.row ?? mapRows[lastRow + 1] ?? [...mapRows].find((row) => !usedRows.has(row)) ?? 'A';
-  const availableRows = mapRows.length - mapRows.indexOf(setupRow);
+  const usedRowNumbers = setupLayout.rows.map(([seat]) => seat.rowNumber);
+  const nextRow = (usedRowNumbers.at(-1) ?? 0) + 1;
+  const defaultRow = nextRow <= maxMapRow ? nextRow : 1;
+  const setupRowValue = setup?.row ?? String(defaultRow);
+  const setupRowNumber = mapRowNumber(setupRowValue);
+  const availableRows = Math.max(1, maxMapRow - (setupRowNumber ?? defaultRow) + 1);
+  const rowSuggestions = [...new Set([
+    ...Array.from({ length: 26 }, (_, index) => index + 1),
+    ...usedRowNumbers,
+    defaultRow,
+  ])].filter((number) => number >= 1 && number <= maxMapRow).sort((first, second) => first - second);
   const seriesSeat = setupSeats.find((seat) => seat.key === selected && numberedSeatLabel.test(seat.seat))
     ?? [...setupLayout.other, ...setupLayout.rows.flat()].findLast((seat) => numberedSeatLabel.test(seat.seat));
   const labelPrefix = setup?.labelPrefix ?? numberedSeatLabel.exec(seriesSeat?.seat ?? '')?.[1].toUpperCase() ?? 'A';
@@ -178,6 +283,11 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
   const selectedSeat = currentSeats.find((seat) => seat.key === selected);
   const selectedPosition = selectedSeat && seatMapPosition(selectedSeat);
   const student = data?.students.find(({ _id }) => _id === studentId);
+  const unassignedStudents = (data?.students ?? []).filter(({ assignment, intakeBranch }) => {
+    if (assignment && assignment.state !== 'vacated') return false;
+    if (activeBranch && intakeBranch && !sameText(intakeBranch, activeBranch)) return false;
+    return true;
+  });
   const occupancy = new Map();
   const bookedShifts = new Set();
   for (const record of data?.students ?? []) {
@@ -188,22 +298,34 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
     occupancy.get(key).push(record);
     bookedShifts.add(assignment.shift);
   }
-  const branchShifts = (data?.shifts ?? []).filter((shift) =>
-    !timings.size || timings.has(shift) || bookedShifts.has(shift));
-  const shift = branchShifts.includes(filters.shift) ? filters.shift : branchShifts[0] ?? filters.shift;
-  const otherShifts = branchShifts.filter((value) => value !== shift);
-  const defaultFee = timings.get(shift)?.feePaise;
+  const branchShifts = sortShifts((data?.shifts ?? []).filter((shift) =>
+    !timings.size || timings.has(shift) || bookedShifts.has(shift)));
+  const shift = filters.shift === allShifts || branchShifts.includes(filters.shift)
+    ? filters.shift : allShifts;
+  const activeAssignShift = shift === allShifts ? assigningShift : shift;
+  const otherShifts = shift === allShifts ? branchShifts : branchShifts.filter((value) => value !== shift);
+  const defaultFee = timings.get(activeAssignShift)?.feePaise;
   function occupantsFor(key, requestedShift) {
+    if (requestedShift === allShifts) {
+      return (occupancy.get(key) ?? []).filter(({ assignment }) =>
+        assignment.validFrom <= date && assignment.validUntil >= date);
+    }
     const requested = { shift: requestedShift, validFrom: date, validUntil: date };
     return (occupancy.get(key) ?? []).filter(({ assignment, bookingTiming }) =>
       bookingsOverlap(requested, timings.get(requestedShift), assignment, bookingTiming));
   }
-  const occupants = selectedSeat ? occupantsFor(selectedSeat.key, shift) : [];
-  const seats = currentSeats.map((seat) => ({
-    ...seat,
-    status: seatStatus(occupantsFor(seat.key, shift), date),
-  }));
-  const { rows, columns, other } = seatRows(seats);
+  const occupants = selectedSeat ? occupantsFor(selectedSeat.key, activeAssignShift || allShifts) : [];
+  const seats = currentSeats.map((seat) => {
+    const seatOccupants = occupantsFor(seat.key, shift);
+    return {
+      ...seat,
+      status: seatStatus(seatOccupants, date),
+      shiftColor: seatShiftColor(seatOccupants),
+      seatOccupants,
+    };
+  });
+  const { rows, other } = seatRows(seats);
+  const sections = seatSections(seats);
   const removableSeats = [...rows.flat(), ...other].filter(({ _id }) => _id);
   const deleteBatch = deletion?.batchId
     ? removableSeats.filter(({ batchId }) => batchId === deletion.batchId) : [];
@@ -218,8 +340,39 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
 
   function selectSeat(key) {
     setSelected(key);
+    setAssigningShift('');
+    setAddingStudent(false);
+    setLockedStudentId('');
+    setQrOpen(false);
+    setSeatQr(null);
     setStudentId('');
   }
+
+  async function openSeatQr(seat) {
+    if (!seat) return;
+    setQrOpen(true);
+    setAddingStudent(false);
+    setFailure('');
+    if (seatQr && seatQr.branch === seat.branch && seatQr.floor === seat.floor && seatQr.seat === seat.seat) return;
+    setQrBusy(true);
+    try {
+      const result = await request('owner/seats/attendance-qr', {
+        branch: seat.branch, floor: seat.floor, seat: seat.seat,
+      });
+      setSeatQr(result);
+    } catch (error) {
+      setFailure(error.message);
+    } finally {
+      setQrBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const dialog = seatDialog.current;
+    if (!dialog) return;
+    if (selectedSeat && !dialog.open) dialog.showModal();
+    if (!selectedSeat && dialog.open) dialog.close();
+  }, [selectedSeat]);
 
   function selectNextFree() {
     const index = freeSeats.findIndex(({ key }) => key === selected);
@@ -237,6 +390,8 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
 
   function changeFilter(field, value) {
     setSelected('');
+    setAssigningShift('');
+    setAddingStudent(false);
     setFilters((current) => ({ ...current, [field]: value, ...(field === 'floor' && { floorBranch: activeBranch }) }));
   }
 
@@ -270,11 +425,24 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
     }
     const values = Object.fromEntries(new FormData(event.currentTarget));
     if (values.seat?.trim()) delete values.count;
-    if (Number(values.count) > Number(values.seatsPerRow) && !(data.seatLayoutVersion >= 2)) {
+    const rowNumber = mapRowNumber(values.row);
+    if (!rowNumber) {
+      setFailure(`Choose a map row from 1–${maxMapRow}.`);
+      return;
+    }
+    const count = values.count ? Number(values.count) : 1;
+    const width = Math.min(count, Number(values.seatsPerRow || count));
+    const endRow = rowNumber + Math.ceil(count / width) - 1;
+    if (endRow > 26 && !(data.seatLayoutVersion >= 4)) {
+      setFailure('Restart the backend to create seats beyond row 26.');
+      return;
+    }
+    if (count > width && !(data.seatLayoutVersion >= 2)) {
       setFailure('Restart the backend to create seats across multiple rows.');
       return;
     }
-    const saved = await save(() => request('owner/seats', values), Number(values.count) > 1 ? `${values.count} seats added.` : 'Seat added.');
+    values.row = mapRowCode(rowNumber);
+    const saved = await save(() => request('owner/seats', values), count > 1 ? `${count} seats added.` : 'Seat added.');
     const firstSeat = saved?.seat ?? saved?.seats?.[0];
     if (firstSeat) {
       const { branch, floor, key } = firstSeat;
@@ -311,22 +479,128 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
 
   function renderSeat(seat, onMap) {
     const position = onMap ? { gridColumn: seat.column } : undefined;
-    return <button key={seat.key} type="button" className={'booking-seat booking-seat--' + seat.status}
+    const tooltip = seat.seatOccupants?.length
+      ? `${seat.seat} · ${seatTimingHint(seat.seatOccupants, (value) => timings.get(value))}`
+      : `${seat.seat} · ${statusLabel[seat.status]}`;
+    const hasReserved = seat.seatOccupants?.some(({ assignment }) => assignment.state === 'reserved');
+    const hasEnding = seat.status === 'ending';
+    return <button key={seat.key} type="button"
+      className={'booking-seat booking-seat--' + seat.status}
+      data-shift-color={seat.shiftColor}
+      data-has-reserved={hasReserved && seat.status !== 'reserved' ? 'true' : undefined}
       style={position} aria-pressed={selected === seat.key}
-      aria-label={`Seat ${seat.seat}, ${seat.type}, ${statusLabel[seat.status]}`}
-      title={`${seat.seat} · ${statusLabel[seat.status]}`}
-      onClick={() => selectSeat(seat.key)}>{seat.seat}</button>;
+      aria-label={`Seat ${seat.seat}, ${seat.type}, ${tooltip}`}
+      title={tooltip}
+      onClick={() => selectSeat(seat.key)}>
+      {seat.seat}
+      {hasEnding && seat.shiftColor !== 'free' && <span className="booking-seat-flag" aria-hidden="true" title="Ending soon" />}
+    </button>;
+  }
+
+  async function createStudentForSeat(event) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    setWorking(true);
+    setFailure('');
+    setMessage('');
+    try {
+      const payload = collectRegistrationPayload && registrationSettings
+        ? await collectRegistrationPayload(form, registrationSettings)
+        : {
+          name: String(form.get('name') ?? '').trim(),
+          email: String(form.get('email') ?? '').trim(),
+          phone: normalizeIndianMobile(String(form.get('phone') ?? '')),
+        };
+      const rawPhone = String(form.get('phone') ?? '');
+      if (rawPhone.trim() && !normalizeIndianMobile(rawPhone)) {
+        setFailure(indianMobileMessage);
+        return;
+      }
+      const { created, skipped } = await request('owner/students/create', {
+        ...(activeBranch && { branch: activeBranch }),
+        enforceRegistration: Boolean(collectRegistrationPayload && registrationSettings),
+        students: [payload],
+      });
+      if (!created?.length) {
+        setFailure(skipped?.[0]?.reason || 'Could not add student.');
+        return;
+      }
+      const newStudent = created[0];
+      onStudentChange?.(newStudent);
+      const refreshed = await request('owner/bookings');
+      setData(refreshed);
+      setStudentId(newStudent._id);
+      setLockedStudentId(newStudent._id);
+      setAddingStudent(false);
+      formElement.reset();
+      setMessage(`${newStudent.name} added. Select validity and book this seat.`);
+    } catch (error) {
+      setFailure(error.message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function renderOccupants(records) {
+    const mixed = records.some(({ assignment }) => assignment.state === 'reserved') &&
+      records.some(({ assignment }) => assignment.state !== 'reserved');
+    return <ul className="booking-shift-occupants">
+      {records.map((record) => {
+        const { assignment, name, _id, updatedAt } = record;
+        const reserved = assignment.state === 'reserved';
+        return <li key={_id}>
+          <span className="booking-occupant-initial" aria-hidden="true">{Array.from(name?.trim() || '')[0]?.toUpperCase()}</span>
+          <div className="booking-occupant-identity">
+            <strong>{name}</strong>
+            <span>
+              {shift !== allShifts && assignment.shift !== shift && shiftDisplayName(assignment.shift) + ' · '}
+              {mixed && (reserved ? 'Reserved · ' : 'Booked · ')}
+              {assignment.validUntil && <time dateTime={assignment.validUntil}>
+                Until {shortDateFormat.format(new Date(assignment.validUntil + 'T00:00:00Z'))}
+              </time>}
+            </span>
+          </div>
+          <div className="booking-occupant-actions">
+            {reserved ? <>
+              <button type="button" className="portal-primary" disabled={working}
+                onClick={() => save(() => request('owner/bookings/' + _id + '/assign', {
+                  ...assignment, state: 'booked', version: updatedAt,
+                }), 'Reservation confirmed.')}>Confirm booking</button>
+              <button type="button" className="portal-secondary" disabled={working}
+                onClick={() => save(() => request('owner/bookings/' + _id + '/vacate', {
+                  version: updatedAt,
+                }), 'Seat released.')}>Cancel reservation</button>
+            </> : onStudentSelect && <a className="portal-secondary" href="#students"
+              onClick={() => { seatDialog.current.close(); onStudentSelect(_id); }}>
+              Payments <ActionIcon name="arrow" />
+            </a>}
+          </div>
+        </li>;
+      })}
+    </ul>;
   }
 
   function assign(event) {
     event.preventDefault();
-    const { validUntil, feeAmount } = Object.fromEntries(new FormData(event.currentTarget));
-    const state = event.nativeEvent.submitter?.value ?? 'booked';
+    const { validFrom, validUntil, feeAmount } = Object.fromEntries(new FormData(event.currentTarget));
+    const startDate = validFrom || date;
+    const endDate = selectedSeat.type === 'floating' ? startDate : validUntil;
+    if (endDate < startDate) {
+      setFailure('End date cannot be before start date.');
+      return;
+    }
     save(() => request('owner/bookings/' + student._id + '/assign', {
-      branch: selectedSeat.branch, floor: selectedSeat.floor, seat: selectedSeat.seat, shift, validFrom: date,
-      validUntil: selectedSeat.type === 'floating' ? date : validUntil, feeAmount,
-      version: student.updatedAt, state,
-    }), state === 'reserved' ? 'Seat reserved.' : 'Seat assignment saved.');
+      branch: selectedSeat.branch, floor: selectedSeat.floor, seat: selectedSeat.seat, shift: activeAssignShift,
+      validFrom: startDate, validUntil: endDate, feeAmount,
+      version: student.updatedAt, state: 'booked',
+    }), 'Seat assignment saved.').then((saved) => {
+      if (saved && shift === allShifts) {
+        setAssigningShift('');
+        setLockedStudentId('');
+        setStudentId('');
+      }
+    });
   }
 
   return (
@@ -334,13 +608,10 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
       <div className="portal-section-heading workspace-heading">
         <div>
           <h2>Pick a <em>seat</em></h2>
-          {!!branchSeats.length && <p className="portal-muted">{activeBranch} · {floor} · {shiftLabels[shift] ?? shift}</p>}
+          {!!branchSeats.length && <p className="portal-muted">{activeBranch} · {shift === allShifts ? 'All shifts' : shiftLabels[shift] ?? shift}</p>}
         </div>
         {data && (activeBranch ? branchSeats.length > 0 : branches.length > 0) && (
           <div className="booking-map-actions">
-            {!!removableSeats.length && <button className="portal-secondary booking-delete-seat" type="button"
-              title="Delete seats" aria-label="Delete seats" aria-haspopup="dialog"
-              onClick={() => openSeatDeletion()} disabled={working}><ActionIcon name="delete" /></button>}
             <button className="portal-primary booking-add-seat" type="button"
               onClick={() => openSeatSetup()} aria-haspopup="dialog">
               <ActionIcon name="add" />Add seat
@@ -348,7 +619,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
           </div>
         )}
       </div>
-      {failure && !setup && !deletion && <p className="portal-alert" role="alert">{failure}</p>}
+      {failure && !selectedSeat && !setup && !deletion && <p className="portal-alert" role="alert">{failure}</p>}
       {message && <p className="portal-message" role="status">{message}</p>}
       {!data && !failure && <p role="status">Loading seat map…</p>}
       {data && (activeBranch ? !branchSeats.length : !branches.length) && (
@@ -366,12 +637,11 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
       {data && !activeBranch && branches.length > 0 && <ul className="booking-branch-cards">
         {branches.map((name) => {
           const inventory = data.seats.filter((seat) => sameText(seat.branch, name));
-          const floorCount = new Set(inventory.map(({ floor }) => floor)).size;
           return <li key={name}>
             <span className="booking-branch-icon"><ActionIcon name="branch" /></span>
             <div className="booking-branch-name">
               <strong>{name}</strong>
-              <span>{inventory.length} {inventory.length === 1 ? 'seat' : 'seats'} · {floorCount} {floorCount === 1 ? 'floor' : 'floors'}</span>
+              <span>{inventory.length} {inventory.length === 1 ? 'seat' : 'seats'}</span>
             </div>
             <button type="button" className="portal-secondary" onClick={() => { selectSeat(''); onBranchChange(name); }}
               aria-label={`View seats for ${name}`}>View seats <ActionIcon name="arrow" /></button>
@@ -380,9 +650,6 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
       </ul>}
       {!!branchSeats.length && <>
         <div className="portal-form portal-admin-form booking-filters">
-          <label>Floor<select value={floor} onChange={(event) => changeFilter('floor', event.target.value)}>
-            {floors.map((value) => <option key={value}>{value}</option>)}
-          </select></label>
           <MembershipDatePicker label="Date" value={date} today={data?.today} onChange={(value) => changeFilter('date', value)} allowClear={false} />
         </div>
         <div className="booking-dates" role="group" aria-label="Quick date selection">
@@ -399,12 +666,30 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
         </div>
         <fieldset className="booking-shifts">
           <legend>Shift</legend>
-          <div>
-            {branchShifts.map((value) => <label key={value}>
-              <input type="radio" name="booking-shift" value={value} checked={shift === value}
-                onChange={() => changeFilter('shift', value)} />
-              <span><i aria-hidden="true"><ShiftIcon shift={value} /></i>{shiftLabels[value] ?? value}</span>
-            </label>)}
+          <div className="booking-shift-tabs">
+            <label>
+              <input type="radio" name="booking-shift" value={allShifts} checked={shift === allShifts}
+                onChange={() => changeFilter('shift', allShifts)} />
+              <span className="booking-shift-tab">All Shifts</span>
+            </label>
+            {branchShifts.map((value) => {
+              const range = formatShiftRange(timings.get(value), fullDay, value);
+              return <label key={value}>
+                <input type="radio" name="booking-shift" value={value} checked={shift === value}
+                  onChange={() => changeFilter('shift', value)} />
+                <span className="booking-shift-tab">
+                  <span className="shift-dot" data-shift-color={shiftColorKey(value)} aria-hidden="true" />
+                  <span className="booking-shift-tab-label">
+                    {shiftLabels[value] ?? value}
+                    {range && <small>({range})</small>}
+                  </span>
+                </span>
+              </label>;
+            })}
+            <span className="booking-shift-multi-key" aria-label="Multiple shifts booked indicator">
+              <span className="shift-dot" data-shift-color="multiple" aria-hidden="true" />
+              Multiple Shifts Booked
+            </span>
           </div>
         </fieldset>
         <div className="booking-workspace">
@@ -429,94 +714,243 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
               </dl>
               <p className="sr-only" role="status">{selectedSeat ? `Seat ${selectedSeat.seat} selected.` : ''}</p>
             </div>
-            <h3 className="booking-map-title">{floor || 'Seat map'}</h3>
-            <div className="booking-map-scroll">
-              <div className="booking-seat-map" role="group" aria-label="Seat map" style={{ '--seat-columns': columns }}>
-                {rows.map((row) => <div key={row[0].row} className="booking-seat-row" role="group"
-                  aria-label={`Map row ${mapRows.indexOf(row[0].row) + 1}`}>{row.map((seat) => renderSeat(seat, true))}</div>)}
-              </div>
+            <div className="booking-seat-sections" role="group" aria-label="Seat map">
+              {sections.map((section) => {
+                const sectionFree = section.seats.filter(({ status }) => status === 'free').length;
+                return <section key={section.id} className="booking-seat-section" aria-label={section.label}>
+                  <header className="booking-seat-section-header">
+                    <h4>{section.label}</h4>
+                    <small>{sectionFree} of {section.seats.length} free</small>
+                  </header>
+                  <div className="booking-seat-section-body">
+                    {section.rows.length > 0 && <div className="booking-seat-section-rows" style={{ '--section-columns': section.columns }}>
+                      {section.rows.map((row) => <div key={row[0].row} className="booking-seat-section-row" role="group"
+                        aria-label={`${section.label} row ${row[0].rowNumber}`}>
+                        {row.map((seat) => renderSeat(seat, true))}
+                      </div>)}
+                    </div>}
+                    {section.other.length > 0 && <div className="booking-seat-section-grid">
+                      {section.other.map((seat) => renderSeat(seat, false))}
+                    </div>}
+                  </div>
+                </section>;
+              })}
             </div>
-            {!!other.length && <div className="booking-other-seats" role="group" aria-label="Seats without map positions">
-              {other.map((seat) => renderSeat(seat, false))}
-            </div>}
-            <ul className="booking-legend" aria-label="Seat statuses">
-              {Object.entries({ ...statusLabel, selected: 'Selected' }).map(([status, label]) => (
-                <li key={status}><span className={'booking-seat--' + status} aria-hidden="true" />{label}</li>
+            <ul className="booking-legend" aria-label="Seat shift colors">
+              <li><span className="booking-seat--free" aria-hidden="true" />Free</li>
+              {branchShifts.map((value) => (
+                <li key={value}><span className="shift-swatch" data-shift-color={shiftColorKey(value)} aria-hidden="true" />{shiftLabels[value] ?? value}</li>
               ))}
+              <li><span className="shift-swatch" data-shift-color="multiple" aria-hidden="true" />Multiple shifts</li>
             </ul>
           </div>
-        {selectedSeat ? <section className="booking-seat-details" aria-label="Selected seat">
-          <div className="booking-selection-heading">
-            <div><p>Seat · {shift}{selectedPosition && ` · Row ${mapRows.indexOf(selectedPosition.row) + 1}, column ${selectedPosition.column}`}</p>
-              <h3>{selectedSeat.seat}</h3></div>
-            <div className="booking-selection-actions">
-              <span>{selectedSeat.type} · {statusLabel[seats.find(({ key }) => key === selected)?.status]}</span>
-              {selectedSeat._id && <button className="portal-secondary booking-delete-seat" type="button"
-                title={`Delete seat ${selectedSeat.seat}`} aria-label={`Delete seat ${selectedSeat.seat}`} aria-haspopup="dialog"
-                onClick={() => openSeatDeletion(selectedSeat)} disabled={working}><ActionIcon name="delete" /></button>}
-            </div>
-          </div>
-          {!!otherShifts.length && <ul className="booking-seat-availability" aria-label="Availability for other shifts">
-            {otherShifts.map((value) => {
-              const available = occupantsFor(selectedSeat.key, value).length === 0;
-              return <li key={value}>
-                <button type="button" data-available={available} aria-pressed={shift === value}
-                  aria-label={`${value}, ${available ? 'free' : 'occupied'}`} onClick={() => {
-                    setFilters((current) => ({ ...current, shift: value }));
-                    setStudentId('');
-                  }}>{shiftLabels[value] ?? value}</button>
-              </li>;
-            })}
-          </ul>}
-          {occupants.length > 0 ? <ul className="booking-occupants">
-            {occupants.map((record) => (
-              <li key={record._id}>
-                <div className="booking-occupant-identity">
-                  <strong>{record.name}</strong>
-                  <span>{record.assignment.shift} · {record.assignment.state === 'reserved' ? 'Reserved' : 'Booked'}
-                    {record.assignment.validUntil && ` · Until ${shortDateFormat.format(new Date(record.assignment.validUntil + 'T00:00:00Z'))}`}</span>
-                </div>
-                <div className="booking-occupant-actions">
-                  {record.assignment.state !== 'reserved' &&
-                    <a className="portal-secondary" href="#students" onClick={() => onFees(record._id)}>Payments</a>}
-                  {record.assignment.state === 'reserved' && <button type="button" className="portal-primary" disabled={working}
-                    onClick={() => save(() => request('owner/bookings/' + record._id + '/assign', {
-                      ...record.assignment, state: 'booked', version: record.updatedAt,
-                    }), 'Reservation confirmed.')}>Confirm booking</button>}
-                  <button type="button" className="portal-secondary" disabled={working}
-                    onClick={() => save(() => request('owner/bookings/' + record._id + '/vacate', {
-                      version: record.updatedAt,
-                    }), 'Seat released.')}>{record.assignment.state === 'reserved' ? 'Cancel reservation' : 'Vacate seat'}</button>
-                </div>
-              </li>
-            ))}
-          </ul> : data.students.length ? <form className="portal-form portal-admin-form" onSubmit={assign}>
-            <SeatDropdown name="student" label="Student" value={studentId} below searchable
-              placeholder="Select student"
-              choices={data.students.map((record) => ({
-                value: record._id,
-                label: record.name,
-                description: record.assignment?.seat ? `Seat ${record.assignment.seat}` : record.email,
-              }))}
-              onChange={setStudentId} />
-            {selectedSeat.type !== 'floating' && <MembershipDatePicker key={studentId} label="Valid until" name="validUntil" min={date}
-              today={data?.today} defaultValue={student?.assignment?.validUntil >= date ? student.assignment.validUntil : date} required />}
-            {selectedSeat.type === 'floating' && <p className="portal-muted">Floating seats are booked for the selected date only.</p>}
-            <label>Membership fee (₹)<input key={JSON.stringify([studentId, activeBranch, shift, defaultFee])} name="feeAmount" type="number" inputMode="decimal"
-              min="0.01" max="9999999.99" step="0.01"
-              defaultValue={((student?.assignment?.feePaise ?? defaultFee ?? 0) / 100).toFixed(2).replace(/^0\.00$/, '')} required /></label>
-            <button className="portal-primary" value="booked" disabled={working || !student}>
-              {student?.assignment && student.assignment.state !== 'vacated' ? 'Move seat' : 'Book this seat'} <span aria-hidden="true">→</span>
-            </button>
-            {(!student?.assignment || student.assignment.state === 'reserved') &&
-              <button className="portal-secondary" value="reserved" disabled={working || !student}>Reserve seat</button>}
-          </form> : <p className="portal-muted">A student must register before you can book this seat.</p>}
-        </section> : <div className="booking-seat-details booking-seat-prompt">
-          <h3>Seat details</h3>
-          <p>Select a seat to view its availability and manage bookings.</p>
-        </div>}
         </div>
       </>}
+      <dialog ref={seatDialog} className="booking-seat-popup" data-wide={addingStudent ? 'true' : undefined}
+        aria-labelledby="booking-seat-popup-title"
+        onClose={() => {
+          setFailure('');
+          setSelected('');
+          setAssigningShift('');
+          setAddingStudent(false);
+          setLockedStudentId('');
+          setQrOpen(false);
+          setSeatQr(null);
+          setStudentId('');
+        }}
+        onCancel={(event) => { if (working || qrBusy) event.preventDefault(); }}
+        onClick={(event) => { if (event.target === event.currentTarget && !working && !qrBusy) seatDialog.current.close(); }}>
+        {selectedSeat && <div className="booking-seat-popup-card">
+          <header className="booking-seat-popup-header">
+            <h3 id="booking-seat-popup-title">
+              {qrOpen ? `Seat ${selectedSeat.seat} · Attendance QR`
+                : addingStudent ? `Add student · Seat ${selectedSeat.seat}`
+                  : `Seat No: ${selectedSeat.seat}`}
+            </h3>
+            <div className="booking-seat-popup-meta">
+              <DialogClose label="Close seat popup" disabled={working || qrBusy} onClick={() => seatDialog.current.close()} />
+            </div>
+          </header>
+          <div className="booking-seat-popup-body">
+            {failure && !setup && !deletion && <p className="portal-alert" role="alert">{failure}</p>}
+            {qrOpen ? (
+              <div className="booking-seat-qr-view">
+                <div className="booking-assign-shift-banner">
+                  <button type="button" className="portal-secondary" disabled={qrBusy}
+                    onClick={() => { setQrOpen(false); setFailure(''); }}>← Back to seat</button>
+                  <span className="portal-muted">{selectedSeat.branch} · {selectedSeat.seat}</span>
+                </div>
+                {qrBusy && <p className="portal-muted" role="status">Generating seat QR…</p>}
+                {!qrBusy && seatQr && (
+                  <>
+                    <QrLink url={seatQr.url} label={`Attendance QR for seat ${seatQr.seat}`}
+                      downloadName={`vision-space-seat-${seatQr.seat.replace(/[^a-z0-9_-]/gi, '-')}-qr.gif`} />
+                    <p className="portal-muted booking-seat-qr-note">
+                      Print and stick this QR on seat <strong>{seatQr.seat}</strong>. When the assigned student scans it during their shift, the attendance mark popup opens automatically.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : <>
+            {shift === allShifts && !assigningShift && (
+              <ul className="booking-shift-breakdown" aria-label="Availability by shift">
+                {branchShifts.map((value) => {
+                  const overlapping = occupantsFor(selectedSeat.key, value);
+                  const directOccupants = overlapping.filter(({ assignment }) => assignment.shift === value);
+                  const blockedBy = !directOccupants.length ? overlapping : [];
+                  const isReservedOnly = directOccupants.length > 0 && directOccupants.every(({ assignment }) => assignment.state === 'reserved');
+                  const range = formatShiftRange(timings.get(value), fullDay, value);
+                  const statusKey = directOccupants.length ? (isReservedOnly ? 'reserved' : 'booked')
+                    : blockedBy.length ? 'unavailable' : 'free';
+                  const statusText = statusKey === 'free' ? 'Available'
+                    : statusKey === 'unavailable' ? 'Unavailable'
+                      : statusKey === 'reserved' ? 'Reserved' : 'Booked';
+                  return <li key={value} className="booking-shift-row" data-status={statusKey}>
+                    <div className="booking-shift-row-top">
+                      <div className="booking-shift-heading" data-shift-color={shiftColorKey(value)}>
+                        <span className="booking-shift-icon"><ShiftIcon shift={value} /></span>
+                        <strong>{shiftDisplayName(value)}</strong>
+                        {range && <span className="booking-shift-hours">{range}</span>}
+                      </div>
+                      <div className="booking-shift-controls">
+                        <span className="booking-shift-row-status" data-status={statusKey}>{statusText}</span>
+                        {statusKey === 'free' && <button type="button" className="booking-shift-add-btn" disabled={working}
+                          onClick={() => { setAssigningShift(value); setStudentId(''); }}>
+                          <ActionIcon name="add" />Add student
+                        </button>}
+                      </div>
+                    </div>
+                    {directOccupants.length > 0 ? renderOccupants(directOccupants) : blockedBy.length > 0 ? (
+                      <p className="booking-shift-row-unavailable">
+                        Blocked by {blockedBy.map(({ assignment }) => shiftDisplayName(assignment.shift)).filter((label, index, all) => all.indexOf(label) === index).join(', ')}
+                      </p>
+                    ) : null}
+                  </li>;
+                })}
+              </ul>
+            )}
+            {(shift !== allShifts || assigningShift) && <>
+              {shift === allShifts && assigningShift && (
+                <div className="booking-assign-shift-banner">
+                  <button type="button" className="portal-secondary" disabled={working}
+                    onClick={() => {
+                      if (addingStudent) { setAddingStudent(false); setFailure(''); }
+                      else { setAssigningShift(''); setLockedStudentId(''); setStudentId(''); }
+                    }}>{addingStudent ? '← Back' : '← All shifts'}</button>
+                  <span className="shift-pill" data-shift-color={shiftColorKey(assigningShift)}>
+                    {shiftDisplayName(assigningShift)}
+                  </span>
+                </div>
+              )}
+              {shift !== allShifts && (
+                <div className="booking-assign-shift-banner">
+                  {addingStudent ? (
+                    <button type="button" className="portal-secondary" disabled={working}
+                      onClick={() => { setAddingStudent(false); setFailure(''); }}>← Back</button>
+                  ) : (
+                    <span className="shift-pill" data-shift-color={shiftColorKey(shift)}>
+                      {shiftDisplayName(shift)}
+                    </span>
+                  )}
+                  <span className="booking-shift-row-status" data-status={!occupants.length ? 'free' : occupants.every(({ assignment }) => assignment.state === 'reserved') ? 'reserved' : 'booked'}>
+                    {addingStudent ? shiftDisplayName(shift) : !occupants.length ? 'Available' : occupants.every(({ assignment }) => assignment.state === 'reserved') ? 'Reserved' : 'Booked'}
+                  </span>
+                </div>
+              )}
+              {addingStudent ? (
+                <form className="portal-form" onSubmit={createStudentForSeat}>
+                  {RegistrationFormBody && registrationSettings ? (
+                    <RegistrationFormBody settings={registrationSettings} branches={registeredBranches} defaultBranch={activeBranch} optionalUploads />
+                  ) : (
+                    <>
+                      <label>Full name<input name="name" maxLength={80} required autoFocus /></label>
+                      <label>Google email<input name="email" type="email" maxLength={254} required /></label>
+                      <PhoneField label="Mobile number (optional)" name="phone" />
+                    </>
+                  )}
+                  <div className="booking-seat-popup-actions">
+                    <button type="button" className="portal-secondary" disabled={working}
+                      onClick={() => { setAddingStudent(false); setFailure(''); }}>Cancel</button>
+                    <button className="portal-primary" disabled={working}>
+                      {working ? 'Saving…' : 'Save student'}
+                    </button>
+                  </div>
+                </form>
+              ) : occupants.length > 0 ? renderOccupants(occupants) : !unassignedStudents.length ? (
+                <div className="booking-seat-empty-students">
+                  <p className="portal-muted">
+                    {!data.students.length
+                      ? 'No students registered yet.'
+                      : `No unassigned students available for ${activeBranch || 'this branch admin'}.`}
+                  </p>
+                  <button type="button" className="booking-shift-add-btn" disabled={working}
+                    onClick={() => { setFailure(''); setAddingStudent(true); }}>
+                    + Add new student
+                  </button>
+                </div>
+              ) : (
+                <form className="portal-form portal-admin-form booking-seat-popup-form" onSubmit={assign}>
+                  <div className="booking-student-picker-row booking-seat-popup-span" data-has-action={!student && !lockedStudentId ? 'true' : undefined}>
+                    {lockedStudentId && student ? (
+                      <div className="booking-locked-student">
+                        <span className="booking-locked-student-label">Student</span>
+                        <div className="booking-locked-student-card">
+                          <strong>{student.name}</strong>
+                          {(student.email || student.phone) && <small>{student.email || student.phone}</small>}
+                        </div>
+                        <input type="hidden" name="student" value={student._id} />
+                      </div>
+                    ) : (
+                      <>
+                        <SeatDropdown name="student" label="Student" value={studentId} below searchable
+                          placeholder="Select student"
+                          searchPlaceholder="Search student"
+                          emptyMessage="No unassigned students available"
+                          noMatchesMessage="No matching students"
+                          choices={unassignedStudents.map((record) => ({
+                            value: record._id,
+                            label: record.name,
+                            description: record.email || record.phone || 'Available',
+                          }))}
+                          onChange={setStudentId} />
+                        {!student && (
+                          <button type="button" className="portal-secondary booking-new-student-btn" disabled={working}
+                            onClick={() => { setFailure(''); setAddingStudent(true); }}>
+                            <ActionIcon name="add" />New student
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  {selectedSeat.type !== 'floating' ? (
+                    <div className="booking-seat-date-row booking-seat-popup-span">
+                      <MembershipDatePicker key={`from-${studentId}-${date}`} label="From date" name="validFrom"
+                        today={data?.today} defaultValue={date} required />
+                      <MembershipDatePicker key={`until-${studentId}-${date}`} label="To date" name="validUntil"
+                        today={data?.today} required />
+                    </div>
+                  ) : (
+                    <>
+                      <MembershipDatePicker key={`float-${studentId}-${date}`} label="Date" name="validFrom"
+                        today={data?.today} defaultValue={date} required />
+                      <p className="portal-muted booking-seat-popup-span">Floating seats are booked for a single date only.</p>
+                    </>
+                  )}
+                  <label className="booking-seat-popup-span">Fee (₹)<input key={JSON.stringify([studentId, activeBranch, activeAssignShift])} name="feeAmount" type="number" inputMode="decimal"
+                    min="0.01" max="9999999.99" step="0.01" placeholder="Enter fee amount"
+                    defaultValue="" required /></label>
+                  <div className="booking-seat-popup-actions">
+                    <button className="portal-primary" disabled={working || !student}>
+                      Book this seat <span aria-hidden="true">→</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </>}
+            </>}
+          </div>
+        </div>}
+      </dialog>
       <dialog ref={setupDialog} className="portal-card student-action-dialog" aria-labelledby="seat-setup-title"
         onClose={() => setSetup(null)} onCancel={(event) => { if (working) event.preventDefault(); }}>
         <header className="dialog-heading">
@@ -526,18 +960,16 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
         <p className="portal-muted">Choose where the seats go on the map, then set their labels.</p>
         {failure && setup && <p className="portal-alert" role="alert">{failure}</p>}
         {setup && <form className="portal-form portal-admin-form booking-seat-setup" onSubmit={saveSeatSetup}>
-          <label>Branch<input name="branch" list="seat-branch-options" value={setup.branch} maxLength={80} required
-            onChange={(event) => setSetup((current) => ({ ...current, branch: event.target.value, row: null, labelPrefix: null, firstNumber: null }))} /></label>
+          <label>Branch Admin<input name="branch" list="seat-branch-options" value={setup.branch} maxLength={80} required
+            onChange={(event) => setSetup((current) => ({ ...current, branch: event.target.value, floor: '', row: null, labelPrefix: null, firstNumber: null }))} /></label>
           <datalist id="seat-branch-options">{branches.map((name) => <option key={name} value={name} />)}</datalist>
-          <label>Floor<input name="floor" list="seat-floor-options" value={setup.floor} maxLength={80} required
-            onChange={(event) => setSetup((current) => ({ ...current, floor: event.target.value, row: null, labelPrefix: null, firstNumber: null }))} /></label>
-          <datalist id="seat-floor-options">{floors.map((name) => <option key={name} value={name} />)}</datalist>
+          <input type="hidden" name="floor" value={setupFloor} />
           <label>Map row
-            <select name="row" value={setupRow} disabled={working}
-              onChange={(event) => setSetup((current) => ({ ...current, row: event.target.value }))}>
-              {rowChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select>
+            <input name="row" type="number" list="seat-row-options" min="1" max={maxMapRow} step="1"
+              value={setupRowValue} required disabled={working}
+              onChange={(event) => setSetup((current) => ({ ...current, row: event.target.value }))} />
           </label>
+          <datalist id="seat-row-options">{rowSuggestions.map((number) => <option key={number} value={number} />)}</datalist>
           <label>Starting map column<input name="column" type="number" min="1" max="24"
             step="1" value={setup.column} required onChange={(event) => setSetup((current) => ({ ...current, column: event.target.value }))} /></label>
           <label>Number of seats<input name="count" type="number" min="1" max={availableRows * Math.min(setupRowWidth, availableColumns)}
@@ -575,7 +1007,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
           <h2 id="seat-deletion-title">Delete seats</h2>
           <DialogClose disabled={working} onClick={() => { setFailure(''); deleteDialog.current.close(); }} />
         </header>
-        <p className="portal-muted">{activeBranch} · {floor}</p>
+        <p className="portal-muted">{activeBranch}</p>
         {failure && deletion && <p className="portal-alert" role="alert">{failure}</p>}
         {deletion && <form className="booking-seat-deletion" onSubmit={deleteSeats}>
           {deleteBatch.length > 1 && <button className="portal-secondary" type="button" disabled={working}

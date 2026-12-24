@@ -11,7 +11,7 @@ const defaultFacilities = [
   { title: 'Student portal', description: 'View your assigned seat, membership dates, and payment receipts online.' },
 ];
 const defaultJoinSteps = [
-  { title: 'Enquire or visit', description: 'Send your preferred branch and shift online, or drop by the reading hall.' },
+  { title: 'Enquire or visit', description: 'Send your preferred branch admin and shift online, or drop by the reading hall.' },
   { title: 'Pick your seat & shift', description: 'Choose an available desk and a study schedule that fits your daily routine.' },
   { title: 'Manage your membership', description: 'View your assigned seat, membership validity, and fee receipts anytime online.' },
 ];
@@ -20,7 +20,7 @@ const emptySite = {
   heroTitle: 'A calm space built for deep focus.',
   heroSubtitle: 'Dedicated reading desks, flexible daily shifts, and a clean digital portal for your assigned seat, membership, and payment receipts.',
   aboutHeading: 'Designed for consistent daily study.',
-  about: 'Vision Space is a reading hall for independent study, exam preparation and building a consistent study routine. Enquire about seating, shifts and membership at your preferred branch.',
+  about: 'Vision Space is a reading hall for independent study, exam preparation and building a consistent study routine. Enquire about seating, shifts and membership at your preferred branch admin.',
   footerTagline: 'Self-study reading hall with assigned seating and flexible daily shifts.',
   facilityItems: defaultFacilities,
   steps: defaultJoinSteps,
@@ -94,7 +94,7 @@ function Rates({ site, selectedBranch, onSelectBranch, onEnquire }) {
         <h2 id="library-shifts-title">Choose a <em>shift</em> that fits your day.</h2>
       </div>
       {!hasCustom && site.publishFees && site.branches.length > 1 && (site.branches.length <= 5 ? (
-        <div className="library-branch-tabs" role="group" aria-label="Branch">
+        <div className="library-branch-tabs" role="group" aria-label="Branch Admin">
           {site.branches.map((option) => (
             <button key={option} type="button" aria-pressed={branch === option} onClick={() => onSelectBranch(option)}>
               {option}
@@ -102,7 +102,7 @@ function Rates({ site, selectedBranch, onSelectBranch, onEnquire }) {
           ))}
         </div>
       ) : (
-        <label className="library-field">Branch
+        <label className="library-field">Branch Admin
           <select value={branch} onChange={(event) => onSelectBranch(event.target.value)}>
             {site.branches.map((option) => <option key={option}>{option}</option>)}
           </select>
@@ -170,7 +170,7 @@ function Rates({ site, selectedBranch, onSelectBranch, onEnquire }) {
     </ul> : <div className="library-shift-empty">
       <div>
         <h3>Flexible study timings</h3>
-        <p>Tell us your preferred study schedule below, or enquire for branch timings and fees.</p>
+        <p>Tell us your preferred study schedule below, or enquire for branch admin timings and fees.</p>
       </div>
       <a className="library-button library-button--primary" href="#enquiry"
         onClick={() => onEnquire({ branch, shift: '', customMode: true })}>
@@ -228,12 +228,12 @@ function Enquiry({ site, preference, setPreference }) {
       <div className="library-form-grid">
         <label className="library-field">Full name<input name="name" autoComplete="name" placeholder="Your name" maxLength={80} required /></label>
         <PhoneField className="library-field" label="Mobile number" name="phone" autoComplete="tel" required />
-        {site.branches.length > 0 && <label className="library-field">Preferred branch<select name="branch" value={branch}
+        {site.branches.length > 0 && <label className="library-field">Preferred branch admin<select name="branch" value={branch}
           onChange={(event) => {
             const next = event.target.value;
             setPreference({ branch: next, shift, customMode: isCustomMode });
           }}>
-          <option value="">Any branch</option>{site.branches.map((option) => <option key={option}>{option}</option>)}
+          <option value="">Any branch admin</option>{site.branches.map((option) => <option key={option}>{option}</option>)}
         </select></label>}
         {shiftOptions.length > 0 && <label className="library-field">Preferred shift
           <select value={isCustomMode ? '__custom__' : shift} onChange={(event) => {
@@ -386,8 +386,8 @@ export function PublicLibrary() {
             <span className="library-eyebrow">About Vision Space</span>
             {aboutHeading && <h2 id="library-about-title">{aboutHeading}</h2>}
             {aboutCopy && <p>{aboutCopy}</p>}
-            {site.branches.length > 0 && <div className="library-branch-pills" aria-label="Available branches">
-              <span>Our branches — click to select</span>
+            {site.branches.length > 0 && <div className="library-branch-pills" aria-label="Available branch admins">
+              <span>Our branch admins — click to select</span>
               <ul>
                 {site.branches.map((branch) => (
                   <li key={branch}>
@@ -479,7 +479,7 @@ export function PublicLibrary() {
           {showAbout && <a href="#about">About</a>}
           <a href="#shifts">Shifts</a>
           <a href="#enquiry">Enquire</a>
-          <a href="/staff/login">Staff login</a>
+          <a href="/management/login">Management login</a>
           <a className="library-button library-button--primary library-login" href="/student/login">Student login <span aria-hidden="true">&#8599;</span></a>
         </nav>
       </div>

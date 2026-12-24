@@ -81,7 +81,7 @@ export function StaffRecords({ section, options, request, refresh, amountLabel }
           </span>
         </label>
       </div>}
-      {!records.length ? <p className="portal-muted">No {title.toLowerCase()} in this branch.</p>
+      {!records.length ? <p className="portal-muted">No {title.toLowerCase()} in this branch admin.</p>
         : !visible.length ? <div className="portal-empty" role="status">
           <p>No {title.toLowerCase()} match your search.</p>
           <button type="button" className="portal-secondary" onClick={() => setSearch('')}>Clear search</button>

@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { DialogClose } from './dialog-close.jsx';
 import { createReceiptPdf } from './receipt-pdf.js';
+import { shiftDisplayName } from './shift-colors.js';
 
 const receipts = {
   en: {
     locale: 'en-IN', title: 'Payment receipt', student: 'Student', number: 'Receipt number',
     studentInfo: 'Student information', membership: 'Membership details', payment: 'Payment details',
-    phone: 'Mobile number', branch: 'Branch', seat: 'Seat', shift: 'Shift', period: 'Membership period',
+    phone: 'Mobile number', branch: 'Branch Admin', seat: 'Seat', shift: 'Shift', period: 'Membership period',
     fee: 'Membership fee', due: 'Balance due', reference: 'UPI reference',
     date: 'Date', amount: 'Amount received', method: 'Payment method', methods: { Cash: 'Cash', Other: 'Other' },
   },
@@ -26,9 +27,15 @@ const receipts = {
   },
 };
 
-export function whatsappLink(message, phone = '') {
-  const mobile = phone.replace(/[\s()+-]/g, '').replace(/^91(?=\d{10}$)/, '');
-  return 'https://wa.me/' + (/^\d{10}$/.test(mobile) ? '91' + mobile : '') + '?text=' + encodeURIComponent(message);
+export function whatsappMobile(phone) {
+  if (typeof phone !== 'string' && typeof phone !== 'number') return '';
+  const mobile = String(phone).replace(/[\s()+-]/g, '').replace(/^91(?=\d{10}$)/, '');
+  return /^\d{10}$/.test(mobile) ? mobile : '';
+}
+
+export function whatsappLink(message, phone) {
+  const mobile = whatsappMobile(phone);
+  return 'https://wa.me/' + (mobile ? '91' + mobile : '') + '?text=' + encodeURIComponent(message);
 }
 
 function receiptFormatting(language) {
@@ -67,7 +74,53 @@ function receiptSections(receipt, studentName, studentPhone, assignment, balance
   ];
 }
 
-export function ReceiptShare({ receipt, studentName, studentPhone, phone, assignment, balancePaise, buttonLabel = 'Share receipt on WhatsApp', inline = false }) {
+function dmyDate(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+export function receiptMeta(receipt, studentName, studentPhone, assignment, balancePaise, { studentMeta, branchDetails, totalFeePaise, paidTotalPaise } = {}) {
+  const term = receipt.membership ?? (assignment?.validFrom <= receipt.date && receipt.date <= assignment?.validUntil ? assignment : null);
+  const currentTerm = term && term.validFrom === assignment?.validFrom && term.validUntil === assignment?.validUntil;
+  const branchName = branchDetails?.name || receipt.branch || (currentTerm ? assignment.branch : '');
+  const seatType = assignment?.type === 'floating' ? 'Floating' : 'Fixed';
+  const descParts = [];
+  if (currentTerm && assignment?.seat) descParts.push(seatType, assignment.seat);
+  if (currentTerm && assignment?.shift) descParts.push(shiftDisplayName(assignment.shift));
+  const totalAmountPaise = currentTerm && (totalFeePaise ?? assignment?.feePaise) != null
+    ? (totalFeePaise ?? assignment.feePaise) : receipt.amountPaise;
+  const amountPaidPaise = currentTerm && paidTotalPaise != null ? paidTotalPaise : receipt.amountPaise;
+  const balanceDuePaise = currentTerm && balancePaise != null
+    ? balancePaise : Math.max(0, totalAmountPaise - amountPaidPaise);
+  const rawId = String(studentMeta?._id || '');
+  const memberId = rawId ? `VS-${rawId.slice(-6).toUpperCase()}` : 'N/A';
+
+  return {
+    branchName,
+    branchAddress: branchDetails?.address || branchName,
+    branchPhone: branchDetails?.phone || '',
+    generatedAt: receipt.date || new Date(),
+    studentName: studentName || 'N/A',
+    memberId,
+    studentPhone: whatsappMobile(studentMeta?.phone) || whatsappMobile(studentPhone) || 'N/A',
+    studentAddress: studentMeta?.address || 'N/A',
+    studentEmail: studentMeta?.email || 'N/A',
+    registrationDate: studentMeta?.createdAt || null,
+    description: descParts.length ? descParts.join(', ') : 'Library Membership',
+    durationText: term?.validFrom && term?.validUntil ? `${dmyDate(term.validFrom)} to ${dmyDate(term.validUntil)}` : '—',
+    paymentMode: receipt.accountName || receipt.method || '—',
+    totalAmountPaise,
+    amountPaidPaise,
+    balanceDuePaise,
+    receiptNumber: receipt._id,
+    upiReference: receipt.upiReference || '',
+  };
+}
+
+export function ReceiptShare({ receipt, studentName, studentPhone, phone, assignment, balancePaise,
+  studentMeta, branchDetails, totalFeePaise, paidTotalPaise,
+  buttonLabel = 'Share receipt on WhatsApp', inline = false }) {
   const [language, setLanguage] = useState('en');
   const [preview, setPreview] = useState(null);
   const [failure, setFailure] = useState('');
@@ -83,8 +136,11 @@ export function ReceiptShare({ receipt, studentName, studentPhone, phone, assign
     setBusy(true);
     setFailure('');
     try {
+      const meta = receiptMeta(receipt, studentName, studentPhone, assignment, balancePaise, {
+        studentMeta, branchDetails, totalFeePaise, paidTotalPaise,
+      });
       const pdf = await createReceiptPdf(receipts[language].title,
-        receiptSections(receipt, studentName, studentPhone, assignment, balancePaise, language));
+        receiptSections(receipt, studentName, studentPhone, assignment, balancePaise, language), meta);
       const name = studentName?.trim().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60) || 'student';
       const file = new File([pdf], `${name}-receipt-${receipt.date}-${String(receipt._id).slice(-8)}.pdf`, { type: 'application/pdf' });
       setPreview({ file, url: URL.createObjectURL(file), message: receiptMessage(receipt, studentName, language) });

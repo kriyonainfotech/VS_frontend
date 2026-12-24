@@ -1,6 +1,7 @@
-﻿import { useEffect, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { PhoneField } from './phone-field.jsx';
 import { ActionIcon } from './action-icon.jsx';
+import { DialogClose } from './dialog-close.jsx';
 import { whatsappLink } from './whatsapp.jsx';
 
 const slots = [['hero', 'Main photo'], ['second', 'Gallery photo 2'], ['third', 'Gallery photo 3']];
@@ -17,7 +18,7 @@ const defaultCopy = {
   heroTitle: 'A calm space built for deep focus.',
   heroSubtitle: 'Dedicated reading desks, flexible daily shifts, and a clean digital portal for your assigned seat, membership, and payment receipts.',
   aboutHeading: 'Designed for consistent daily study.',
-  about: 'Vision Space is a reading hall for independent study, exam preparation and building a consistent study routine. Enquire about seating, shifts and membership at your preferred branch.',
+  about: 'Vision Space is a reading hall for independent study, exam preparation and building a consistent study routine. Enquire about seating, shifts and membership at your preferred branch admin.',
   footerTagline: 'Self-study reading hall with assigned seating and flexible daily shifts.',
   facilityItems: [
     { title: 'Quiet reading space', description: 'A calm shared hall built for independent study and exam preparation.' },
@@ -26,7 +27,7 @@ const defaultCopy = {
     { title: 'Student portal', description: 'View your assigned seat, membership dates, and payment receipts online.' },
   ],
   steps: [
-    { title: 'Enquire or visit', description: 'Send your preferred branch and shift online, or drop by the reading hall.' },
+    { title: 'Enquire or visit', description: 'Send your preferred branch admin and shift online, or drop by the reading hall.' },
     { title: 'Pick your seat & shift', description: 'Choose an available desk and a study schedule that fits your daily routine.' },
     { title: 'Manage your membership', description: 'View your assigned seat, membership validity, and fee receipts anytime online.' },
   ],
@@ -248,7 +249,7 @@ export function PublicLibrarySettings({ request, encodePhoto }) {
         <label>If no website shifts are added above
           <select name="publishFees" defaultValue={String(site.publishFees)}>
             <option value="false">Show "Write preferred timing" enquiry box only</option>
-            <option value="true">Show branch shift defaults automatically</option>
+            <option value="true">Show branch admin shift defaults automatically</option>
           </select>
         </label>
         <div className="owner-site-actions">
@@ -401,7 +402,17 @@ export function EnquiryInbox({ request, branch }) {
   const [busy, setBusy] = useState('');
   const [failure, setFailure] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [enquiryToDelete, setEnquiryToDelete] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteDialog = useRef(null);
   const endpoint = 'owner/enquiries' + (branch ? '?' + new URLSearchParams({ branch }) : '');
+
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (!dialog) return;
+    if (enquiryToDelete && !dialog.open) dialog.showModal();
+    if (!enquiryToDelete && dialog.open) dialog.close();
+  }, [enquiryToDelete]);
 
   useEffect(() => {
     let active = true;
@@ -434,6 +445,23 @@ export function EnquiryInbox({ request, branch }) {
       setData((current) => ({ ...current, rows: current.rows.map((row) => row._id === updated._id ? updated : row) }));
     } catch (error) {
       setFailure(error.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function confirmDelete(event) {
+    event.preventDefault();
+    if (!enquiryToDelete) return;
+    const id = enquiryToDelete._id;
+    setBusy(id);
+    setDeleteError('');
+    try {
+      await request('owner/enquiries/' + id + '/delete', {});
+      setData((current) => ({ ...current, rows: current.rows.filter((row) => row._id !== id) }));
+      setEnquiryToDelete(null);
+    } catch (error) {
+      setDeleteError(error.message);
     } finally {
       setBusy('');
     }
@@ -473,7 +501,7 @@ export function EnquiryInbox({ request, branch }) {
                 <th scope="col">Name</th>
                 <th scope="col">Message</th>
                 <th scope="col">Contact</th>
-                <th scope="col">Branch &amp; Shift</th>
+                <th scope="col">Branch Admin &amp; Shift</th>
                 <th scope="col">Status</th>
                 <th scope="col" className="enq-col-actions">Actions</th>
               </tr>
@@ -502,9 +530,9 @@ export function EnquiryInbox({ request, branch }) {
                       {item.email && <a className="enq-contact-email" href={'mailto:' + item.email}>{item.email}</a>}
                     </div>
                   </td>
-                  <td data-label="Branch & Shift">
+                  <td data-label="Branch Admin & Shift">
                     <div className="enq-branch">
-                      <span className="enq-chip">{item.branch || 'Any branch'}</span>
+                      <span className="enq-chip">{item.branch || 'Any branch admin'}</span>
                       <small>{item.shift || 'Any shift'}</small>
                     </div>
                   </td>
@@ -526,6 +554,13 @@ export function EnquiryInbox({ request, branch }) {
                           <span>WhatsApp</span>
                         </a>
                       )}
+                      <button type="button" className="portal-secondary portal-icon-button ui-danger"
+                        title={`Delete enquiry from ${item.name}`}
+                        aria-label={`Delete enquiry from ${item.name}`}
+                        disabled={!!busy || loading}
+                        onClick={() => { setDeleteError(''); setEnquiryToDelete(item); }}>
+                        <ActionIcon name="delete" />
+                      </button>
                     </div>
                   </td>
                 </tr>;
@@ -537,5 +572,29 @@ export function EnquiryInbox({ request, branch }) {
     )}
 
     {data.next && <button className="portal-secondary enq-load-more" disabled={loading || !!busy} onClick={() => load(data.next)}>Load older enquiries</button>}
+
+    <dialog ref={deleteDialog} className="portal-card student-action-dialog"
+      aria-labelledby="delete-enquiry-title"
+      onClose={() => { setEnquiryToDelete(null); setDeleteError(''); }}
+      onCancel={(event) => { if (busy) event.preventDefault(); }}>
+      <header className="dialog-heading">
+        <h2 id="delete-enquiry-title">Delete enquiry</h2>
+        <DialogClose label="Close delete enquiry dialog" disabled={!!busy} onClick={() => deleteDialog.current.close()} />
+      </header>
+      {enquiryToDelete && (
+        <p>
+          Permanently delete the enquiry from <strong>{enquiryToDelete.name}</strong>
+          {enquiryToDelete.phone ? ` (${formatMobile(enquiryToDelete.phone)})` : ''}? This cannot be undone.
+        </p>
+      )}
+      {deleteError && <p className="portal-alert" role="alert">{deleteError}</p>}
+      <form className="student-profile-footer" onSubmit={confirmDelete}>
+        <button type="button" className="portal-secondary" disabled={!!busy}
+          onClick={() => deleteDialog.current.close()}>Cancel</button>
+        <button className="portal-primary ui-danger" disabled={!!busy}>
+          <ActionIcon name="delete" />{busy ? 'Deleting…' : 'Delete enquiry'}
+        </button>
+      </form>
+    </dialog>
   </section>;
 }

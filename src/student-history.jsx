@@ -12,7 +12,7 @@ const historyLabels = {
 
 function AssignmentDetails({ assignment, formatDate, amountLabel }) {
   const { branch, floor, seat, shift, validFrom, validUntil, feePaise } = assignment ?? {};
-  const location = [branch, floor, seat && `Seat ${seat}`, shift].filter(Boolean).join(' · ');
+  const location = [branch, seat && `Seat ${seat}`, shift].filter(Boolean).join(' · ');
   const term = validFrom && validUntil ? `${formatDate(validFrom)} – ${formatDate(validUntil)}` : '';
   return <span className="student-history-details">
     {location && <span>{location}</span>}

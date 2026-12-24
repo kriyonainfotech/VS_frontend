@@ -19,7 +19,7 @@ function groupSum(entries, keyFn) {
   return map;
 }
 
-function RevenueBreakdown({ title, rows, emptyText, amountLabel, kind }) {
+export function RevenueBreakdown({ title, rows, emptyText, amountLabel, kind }) {
   const max = Math.max(1, ...rows.map(([, amount]) => amount));
   return <section className="portal-card rev-breakdown" data-kind={kind}>
     <h2>{title}</h2>
@@ -34,7 +34,7 @@ function RevenueBreakdown({ title, rows, emptyText, amountLabel, kind }) {
   </section>;
 }
 
-function RevenueComparisonChart({ start, end, incomeByDay, expenseByDay, amountLabel }) {
+export function RevenueComparisonChart({ start, end, incomeByDay, expenseByDay, amountLabel }) {
   const dayCount = Math.max(1, (timestamp(end) - timestamp(start)) / dayMs + 1);
   const days = Array.from({ length: dayCount }, (_, index) =>
     new Date(timestamp(start) + index * dayMs).toISOString().slice(0, 10));
@@ -45,9 +45,9 @@ function RevenueComparisonChart({ start, end, incomeByDay, expenseByDay, amountL
 
   return <section className="portal-card rev-chart-card" aria-labelledby="rev-chart-title">
     <div className="rev-chart-head">
-      <h2 id="rev-chart-title">Revenue vs expenses</h2>
+      <h2 id="rev-chart-title">Collection vs expenses</h2>
       <div className="rev-legend" aria-hidden="true">
-        <span data-kind="income">Revenue</span>
+        <span data-kind="income">Collection</span>
         <span data-kind="expense">Expenses</span>
       </div>
     </div>
@@ -61,7 +61,7 @@ function RevenueComparisonChart({ start, end, incomeByDay, expenseByDay, amountL
           const expense = expenseByDay.get(date) ?? 0;
           const label = shortDate.format(timestamp(date));
           return <div key={date} className="rev-chart-day"
-            title={`${label} · Revenue ${amountLabel(income)} · Expenses ${amountLabel(expense)} · Net ${amountLabel(income - expense)}`}>
+            title={`${label} · Collection ${amountLabel(income)} · Expenses ${amountLabel(expense)} · Profit ${amountLabel(income - expense)}`}>
             <div className="rev-bars" aria-hidden="true">
               <span data-kind="income" style={{ height: `${(income / peak) * 100}%` }} />
               <span data-kind="expense" style={{ height: `${(expense / peak) * 100}%` }} />
@@ -121,7 +121,7 @@ export function RevenueWorkspace({ request, today, branch, amountLabel, formatDa
   const dateRange = data && (period === 'monthly'
     ? monthName.format(timestamp(data.start))
     : data.start === data.end ? formatDate(data.start) : `${formatDate(data.start)} – ${formatDate(data.end)}`);
-  const branchLabel = branch || 'All branches';
+  const branchLabel = branch || 'All branch admins';
 
   function exportWorkbook() {
     if (!data) return;
@@ -140,7 +140,7 @@ export function RevenueWorkspace({ request, today, branch, amountLabel, formatDa
       }),
     ];
     const transactions = [
-      ['Date', 'Type', 'Name / Description', 'Category', 'Branch', 'Payment Account', 'Amount (INR)'],
+      ['Date', 'Type', 'Name / Description', 'Category', 'Branch Admin', 'Payment Account', 'Amount (INR)'],
       ...filteredEntries.map((entry) => [
         entry.date, entry.type, entry.title, entry.category,
         entry.branch || (entry.type === 'expense' ? 'Shared' : 'Unassigned'),
@@ -207,7 +207,7 @@ export function RevenueWorkspace({ request, today, branch, amountLabel, formatDa
 
       <div className="rev-breakdowns">
         <RevenueBreakdown kind="income"
-          title={branch ? 'Revenue by payment account' : 'Revenue by branch'}
+          title={branch ? 'Revenue by payment account' : 'Revenue by branch admin'}
           rows={revenueBreakdown} emptyText="No revenue recorded in this period." amountLabel={amountLabel} />
         <RevenueBreakdown kind="expense"
           title="Expenses by category"

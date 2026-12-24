@@ -179,21 +179,79 @@
 .finance-ledger td small { display: block; color: var(--portal-muted); }
 .finance-ledger .finance-amount { color: var(--finance-color); font-weight: 700; }
 .finance-ledger .portal-secondary { min-height: 2rem; padding: 0.25rem 0.65rem; }
+.finance-ledger .portal-icon-button + .portal-icon-button { margin-inline-start: 0.4rem; }
 .finance-expense-form { margin: 0; max-width: none; }
 .finance-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 0.75rem; }
+.finance-accounts h2 {
+  margin: 0;
+  font: 400 1.7rem/1.1 var(--vs-display);
+}
+.finance-accounts > .portal-muted { margin: 0.25rem 0 0.9rem; }
 .finance-accounts-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr);
-  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
   gap: 0.8rem;
 }
-.finance-accounts-layout tbody th small { display: block; color: var(--portal-muted); }
-.finance-accounts-layout tbody td { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.finance-account-create .portal-form { max-width: none; }
-.finance-account-actions { display: flex; gap: 0.35rem; }
-@media (max-width: 54rem) {
-  .finance-accounts-layout { grid-template-columns: minmax(0, 1fr); }
+.finance-account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
+.finance-account-card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.finance-account-card h3 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+.finance-account-card small, .finance-account-card dt { color: var(--portal-muted); font-size: 0.82rem; }
+.finance-account-card dl { display: grid; gap: 0.45rem; margin: auto 0 0; }
+.finance-account-card dd { margin: 0; font-weight: 600; }
+.finance-account-card dl > div:not(.finance-account-balance) {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.finance-account-balance {
+  border-bottom: 1px solid var(--finance-line);
+  padding-bottom: 0.8rem;
+  margin-bottom: 0.35rem;
+}
+.finance-account-balance dd {
+  color: var(--finance-income);
+  font-size: 1.85rem;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.finance-account-balance[data-negative="true"] dd { color: #a43b32; }
+.student-action-dialog.finance-account-create { width: min(100% - 2rem, 28rem); }
+.finance-account-create .portal-form { margin: 0; max-width: none; }
+.finance-account-actions { display: flex; gap: 0.35rem; }
+.finance-transfer-form.portal-form { max-width: none; margin: 0; gap: 1.15rem; }
+.finance-transfer-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+}
+.finance-transfer-accounts fieldset {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem 1rem;
+  border: 1px solid var(--finance-line);
+  border-radius: 0.65rem;
+}
+.finance-transfer-accounts legend { padding: 0 0.4rem; font-weight: 700; }
+.finance-transfer-accounts p { margin: 0; font-size: 0.85rem; }
+.finance-transfer-accounts strong { color: var(--finance-income); }
+.finance-transfer-form .finance-actions { align-items: end; }
+.finance-transfer-form .finance-actions label { width: min(100%, 18rem); }
+.finance-transfer-form .finance-actions button { min-height: 2.4rem; }
 @media (max-width: 65rem) {
   .finance-report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .finance-chart { grid-column: 1 / -1; grid-row: auto; }

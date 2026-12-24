@@ -16,15 +16,15 @@ const redirectFlagKey = 'vs_google_redirect';
 const redirectFailedKey = 'vs_google_redirect_failed';
 const studentLogin = '/student/login';
 const ownerLogin = '/superadmin/login';
-const staffLogin = '/staff/login';
+const managementLogin = '/management/login';
 const path = location.pathname.replace(/\/$/, '');
 const publicPath = path === '' || path === '/index.html';
 const entryParams = new URLSearchParams(location.search);
 const isRegistration = path === '/student/register' || ((publicPath || path === studentLogin) && entryParams.has('join'));
 const isPublic = publicPath && !isRegistration;
 const isOwner = path === ownerLogin;
-const isStaff = path === staffLogin;
-const loginPath = isOwner ? ownerLogin : isStaff ? staffLogin : studentLogin;
+const isStaff = path === managementLogin || path === '/staff/login';
+const loginPath = isOwner ? ownerLogin : isStaff ? managementLogin : studentLogin;
 const role = isOwner ? 'superadmin' : isStaff ? 'staff' : 'student';
 const authPrefix = isOwner ? 'owner/' : isStaff ? 'staff/' : '';
 
@@ -71,7 +71,8 @@ function App() {
   const signedIn = session?.role === role;
   const studentSignedIn = signedIn && role === 'student';
   const needsRegistration = studentSignedIn && profile?.status === 'unregistered';
-  const title = isOwner ? 'Superadmin login' : isStaff ? 'Staff sign-in' : 'Student login';
+  const hasCheckInParam = entryParams.has('seatCheckIn') || entryParams.has('checkIn');
+  const title = isOwner ? 'Superadmin login' : isStaff ? 'Management sign-in' : hasCheckInParam ? 'Attendance check-in' : 'Student login';
 
   function checkSession() {
     setError('');
@@ -172,7 +173,7 @@ function App() {
   const signOut = () => submit(authPrefix + 'logout', {});
 
   if (signedIn && (!studentSignedIn || profile && !needsRegistration)) {
-    const Portal = isOwner ? StudentAdmin : isStaff ? StaffPortal : StudentPortal;
+    const Portal = isOwner || isStaff ? StudentAdmin : StudentPortal;
     return <Portal request={authRequest} session={session} initialData={profile} setSession={setSession}
       onSignOut={signOut} busy={busy} error={error} />;
   }
@@ -180,8 +181,8 @@ function App() {
   const brandHighlights = isStaff
     ? ['Manual daily attendance roster', 'Student records & shift details', 'Seat map & fee collection']
     : isOwner
-      ? ['Multi-branch seat & shift control', 'Student approvals, Join QR & WhatsApp', 'Collection & expense tracking']
-      : ['Assigned seat & branch details', 'Shift timings & membership validity', 'Online UPI payments & fee receipts'];
+      ? ['Multi-branch admin seat & shift control', 'Student approvals, Join QR & WhatsApp', 'Collection & expense tracking']
+      : ['Assigned seat & branch admin details', 'Shift timings & membership validity', 'Online UPI payments & fee receipts'];
 
   return (
     <main className="login-layout login-layout-split">
@@ -219,12 +220,12 @@ function App() {
             }}>Retry student profile</button>
           </> : <p className="login-note" role="status">Checking student profile…</p>)}
           {session && !signedIn && (isOwner || isStaff) && (
-            <p className="login-note">{isStaff ? 'Sign in with your staff email to access Vision Space.'
+            <p className="login-note">{isStaff ? 'Sign in with your management email to access Vision Space.'
               : 'Sign in with your Owner ID to manage Vision Space.'}</p>
           )}
           {session && !signedIn && (isOwner || isStaff ? (
             <form className="login-form" onSubmit={(event) => handleForm(event, isStaff ? 'staff/login' : 'owner')}>
-              <label>{isStaff ? 'Staff email' : 'Owner ID'}
+              <label>{isStaff ? 'Management email' : 'Owner ID'}
                 <input type={isStaff ? 'email' : 'text'} name={isStaff ? 'email' : 'id'} autoComplete="username" required />
               </label>
               <div className="login-password-field">
@@ -264,11 +265,12 @@ function App() {
           {!isOwner && <p className="login-switcher">
             {isStaff
               ? <>Looking for the student portal? <a href={studentLogin}>Student login</a></>
-              : <>Library team member? <a href={staffLogin}>Staff sign-in</a></>}
+              : <>Library team member? <a href={managementLogin}>Management sign-in</a></>}
           </p>}
         </div>
       </section>
-      {needsRegistration && <StudentRegistration request={authRequest} settings={profile.registration} email={session.email} onRegistered={setProfile}
+      {needsRegistration && <StudentRegistration request={authRequest} settings={profile.registration}
+        branches={profile.branches ?? []} email={session.email} onRegistered={setProfile}
         onSignOut={signOut} busy={busy} error={error} />}
     </main>
   );
