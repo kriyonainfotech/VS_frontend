@@ -207,6 +207,8 @@ function PortalIcon({ name }) {
 function PortalShell({ title, navigation, defaultSection, accountName, accountEmail, onSignOut, onEditProfile,
   busy, sidebar = false, className = '', renderTopbarAction, children }) {
   const menu = useRef(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarId = useId();
   const profileName = accountName || (accountEmail ? 'Student account' : 'Superadmin');
   const accountInitial = (accountName || accountEmail || profileName).trim().charAt(0).toUpperCase();
   const [section, setSection] = useState(() => location.hash.slice(1));
@@ -222,6 +224,15 @@ function PortalShell({ title, navigation, defaultSection, accountName, accountEm
     }
     window.addEventListener('hashchange', syncSection);
     return () => window.removeEventListener('hashchange', syncSection);
+  }, []);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 56.01rem)');
+    function closeDrawer() {
+      if (desktop.matches) menu.current?.close();
+    }
+    desktop.addEventListener('change', closeDrawer);
+    return () => desktop.removeEventListener('change', closeDrawer);
   }, []);
 
   const renderNavigation = (onSelect) => (
@@ -248,8 +259,9 @@ function PortalShell({ title, navigation, defaultSection, accountName, accountEm
   );
 
   return (
-    <div className={`portal portal-shell ${sidebar ? 'portal-shell--sidebar' : ''} ${className}`}>
-      {sidebar && <aside className="portal-sidebar">
+    <div className={`portal portal-shell ${sidebar ? 'portal-shell--sidebar' : ''} ${className}`}
+      data-sidebar-open={sidebarOpen}>
+      {sidebar && <aside id={sidebarId} className="portal-sidebar">
         {brand}
         {renderNavigation()}
       </aside>}
@@ -257,16 +269,23 @@ function PortalShell({ title, navigation, defaultSection, accountName, accountEm
         <div className="portal-topbar-inner">
           <div className="portal-location">
             <button type="button" className="portal-secondary portal-menu-toggle" aria-haspopup="dialog"
-              onClick={() => menu.current.showModal()}>Menu</button>
+              aria-label="Open navigation" title="Open navigation" onClick={() => menu.current.showModal()}>
+              <ActionIcon name="menu" />
+            </button>
             {brand}
           </div>
           {sidebar && (
             <div className="portal-topbar-section">
+              <button type="button" className="portal-secondary portal-sidebar-toggle" aria-controls={sidebarId}
+                aria-expanded={sidebarOpen} aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+                title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} onClick={() => setSidebarOpen((open) => !open)}>
+                <ActionIcon name="menu" />
+              </button>
               <span>{title}</span>
               <strong>{navigation.find(([id]) => id === activeSection)?.[1]}</strong>
             </div>
           )}
-          {renderNavigation()}
+          {!sidebar && renderNavigation()}
           {topbarAction && <div className="portal-topbar-action">{topbarAction}</div>}
           <details className="portal-profile-menu"
             onBlur={(event) => {
@@ -316,7 +335,8 @@ function PortalShell({ title, navigation, defaultSection, accountName, accountEm
           </details>
         </div>
       </header>
-      <dialog ref={menu} className="portal-menu" aria-label="Portal navigation">
+      <dialog ref={menu} className="portal-menu" aria-label="Portal navigation"
+        onClick={(event) => { if (event.target === event.currentTarget) menu.current.close(); }}>
         <div className="portal-menu-heading">
           {brand}
           <DialogClose label="Close navigation" onClick={() => menu.current.close()} />
