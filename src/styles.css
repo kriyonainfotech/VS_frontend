@@ -126,9 +126,9 @@
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  width: 2.4rem;
-  height: 2.4rem;
-  border-radius: 0.55rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
   color: var(--vs-charcoal);
   cursor: pointer;
 }
@@ -230,7 +230,10 @@
 }
 
 .login-layout-split .login-display em { display: block; color: #765018; }
-.login-layout-split .login-brand-note { margin-top: 0.85rem; color: var(--vs-muted); max-width: 40ch; }
+.login-layout-split .login-display {
+  text-wrap: balance;
+}
+.login-layout-split .login-brand-note { margin-top: 0.85rem; color: var(--vs-muted); max-width: 44ch; text-wrap: pretty; }
 
 .login-brand-features {
   display: grid;
@@ -273,8 +276,13 @@
 .login-layout-split .login-content {
   width: min(100%, 26rem);
   padding: clamp(1.25rem, 2.5vw, 2rem);
-  border-top: 3px solid var(--vs-gold);
+  border: 1px solid var(--vs-line);
   border-radius: 1rem;
+  overflow: hidden;
+  background-image: linear-gradient(var(--vs-gold), var(--vs-gold));
+  background-size: 100% 3px;
+  background-repeat: no-repeat;
+  background-position: top center;
   box-shadow: 0 2px 4px color-mix(in srgb, var(--vs-charcoal) 5%, transparent),
     0 16px 40px color-mix(in srgb, var(--vs-charcoal) 8%, transparent);
 }
@@ -285,7 +293,7 @@
   margin-bottom: 0.5rem;
 }
 
-.login-layout-split .login-note { margin-bottom: 1.2rem; }
+.login-layout-split .login-note { margin-bottom: 1.2rem; text-wrap: pretty; }
 
 .login-layout-split .login-form input {
   background: var(--vs-white);
@@ -301,7 +309,8 @@
   border-color: var(--vs-charcoal);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--vs-gold) 28%, transparent);
 }
-.login-layout-split .login-action { border-radius: 0.7rem; }
+.login-layout-split .login-form .login-action,
+.login-layout-split .login-action { min-height: 2.5rem; border-radius: 0.7rem; }
 
 .login-back-link {
   display: inline-flex;
@@ -338,13 +347,14 @@
 }
 
 @media (max-width: 48rem) {
-  .login-layout-split { grid-template-columns: minmax(0, 1fr); max-width: none; }
+  .login-layout-split { grid-template-columns: minmax(0, 1fr); max-width: 34rem; margin-inline: auto; }
   .login-layout-split .login-brand {
     width: 100%;
     min-height: 0;
     gap: 0.85rem;
     padding: 1.05rem 1.15rem;
   }
+  .login-layout-split .login-content { width: 100%; }
   .login-layout-split .login-display { font-size: clamp(1.9rem, 7vw, 2.75rem); }
   .login-layout-split .login-display em { display: inline; }
   .login-layout-split .login-brand-note { margin-top: 0.45rem; }

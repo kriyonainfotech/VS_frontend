@@ -6,6 +6,7 @@ import { PublicLibrary } from './public-library.jsx';
 import { PublicStudentRegistration, StaffPortal, StudentAdmin, StudentPortal, StudentRegistration } from './student-portal.jsx';
 import './workspace-ui.css';
 import './picker-controls.css';
+import './responsive-tables.css';
 
 const firebaseMessages = {
   'auth/popup-blocked': 'Allow pop-ups for this site and try again.',

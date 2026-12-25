@@ -868,31 +868,48 @@
   justify-self: start;
 }
 
-@media (max-width: 52rem) {
+@media screen and (max-width: 64rem) {
+  .enq-table-card {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+  }
   .enq-table thead {
     display: none;
   }
+  .enq-table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
   .enq-table tbody tr {
     display: grid;
-    gap: 0.5rem;
-    padding: 0.85rem;
+    gap: 0.35rem;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--vs-line);
+    border-radius: 0.65rem;
+    background: var(--vs-white);
   }
   .portal .enq-table tbody td {
     display: grid;
-    grid-template-columns: 6.5rem minmax(0, 1fr);
-    align-items: center;
-    gap: 0.5rem;
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.4rem;
     padding: 0;
     border: 0;
     text-align: left;
+    font-size: 0.82rem;
+    line-height: 1.3;
   }
   .enq-table tbody td::before {
     content: attr(data-label);
-    font-size: 0.7rem;
+    font-size: 0.64rem;
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--vs-muted);
+    padding-top: 0.1rem;
   }
   .enq-cell-message {
     max-width: none;
@@ -904,5 +921,12 @@
   .enq-row-actions {
     justify-content: flex-start;
     flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+}
+@media screen and (max-width: 40rem) {
+  .enq-table tbody {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.45rem;
   }
 }

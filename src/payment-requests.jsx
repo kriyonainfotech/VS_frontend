@@ -226,15 +226,15 @@ export function OwnerPaymentRequests({ studentId, studentName, request, today, a
     <section className="owner-payment-panel" aria-label="Membership payment">
       {!statusOnly && <>
         <div className="portal-table-scroll owner-payment-summary" tabIndex={0} role="region" aria-label="Membership fee summary">
-          <table className="owner-payment-table">
+          <table className="owner-payment-table vs-cards vs-cards--single">
             <thead><tr><th scope="col">Membership fee</th><th scope="col">Received</th>
               <th scope="col">Balance due</th><th scope="col">Paid date</th><th scope="col">Status</th></tr></thead>
             <tbody><tr>
-              <td>{membershipPayment?.feePaise == null ? 'Not set' : amountLabel(membershipPayment.feePaise)}</td>
-              <td>{membershipPayment ? amountLabel(membershipPayment.receivedPaise) : '—'}</td>
-              <td>{balancePaise == null ? '—' : amountLabel(balancePaise)}</td>
-              <td>{paidOn ? formatDate(paidOn) : '—'}</td>
-              <td><div className="owner-payment-status-actions"><div className="owner-payment-status-picker"
+              <td data-label="Membership fee">{membershipPayment?.feePaise == null ? 'Not set' : amountLabel(membershipPayment.feePaise)}</td>
+              <td data-label="Received">{membershipPayment ? amountLabel(membershipPayment.receivedPaise) : '—'}</td>
+              <td data-label="Balance due">{balancePaise == null ? '—' : amountLabel(balancePaise)}</td>
+              <td data-label="Paid date">{paidOn ? formatDate(paidOn) : '—'}</td>
+              <td data-label="Status" className="vs-card-full"><div className="owner-payment-status-actions"><div className="owner-payment-status-picker"
                 onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setStatusMenuOpen(false); }}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape' && statusMenuOpen) {

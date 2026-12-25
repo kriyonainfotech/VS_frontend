@@ -221,7 +221,7 @@ export function RevenueWorkspace({ request, today, branch, amountLabel, formatDa
         </div>
         {activeDays.length ? (
           <div className="portal-table-scroll">
-            <table className="rev-table">
+            <table className="rev-table vs-cards">
               <thead>
                 <tr>
                   <th scope="col">Date</th>
@@ -237,21 +237,21 @@ export function RevenueWorkspace({ request, today, branch, amountLabel, formatDa
                   const exp = expenseByDay.get(date) ?? 0;
                   const net = inc - exp;
                   return <tr key={date}>
-                    <th scope="row">{formatDate(date)}</th>
-                    <td className="rev-num rev-income">{amountLabel(inc)}</td>
-                    <td className="rev-num rev-expense">{amountLabel(exp)}</td>
-                    <td className={`rev-num rev-net ${net < 0 ? 'is-loss' : ''}`}>{amountLabel(net)}</td>
-                    <td className="rev-num">{countByDay.get(date) ?? 0}</td>
+                    <th scope="row" className="vs-card-head">{formatDate(date)}</th>
+                    <td data-label="Revenue" className="rev-num rev-income">{amountLabel(inc)}</td>
+                    <td data-label="Expenses" className="rev-num rev-expense">{amountLabel(exp)}</td>
+                    <td data-label="Net" className={`rev-num rev-net ${net < 0 ? 'is-loss' : ''}`}>{amountLabel(net)}</td>
+                    <td data-label="Entries" className="rev-num">{countByDay.get(date) ?? 0}</td>
                   </tr>;
                 })}
               </tbody>
               <tfoot>
                 <tr>
-                  <th scope="row">Total</th>
-                  <td className="rev-num rev-income">{amountLabel(totalRevenue)}</td>
-                  <td className="rev-num rev-expense">{amountLabel(totalExpenses)}</td>
-                  <td className={`rev-num rev-net ${netProfit < 0 ? 'is-loss' : ''}`}>{amountLabel(netProfit)}</td>
-                  <td className="rev-num">{filteredEntries.length}</td>
+                  <th scope="row" className="vs-card-head">Total</th>
+                  <td data-label="Revenue" className="rev-num rev-income">{amountLabel(totalRevenue)}</td>
+                  <td data-label="Expenses" className="rev-num rev-expense">{amountLabel(totalExpenses)}</td>
+                  <td data-label="Net" className={`rev-num rev-net ${netProfit < 0 ? 'is-loss' : ''}`}>{amountLabel(netProfit)}</td>
+                  <td data-label="Entries" className="rev-num">{filteredEntries.length}</td>
                 </tr>
               </tfoot>
             </table>

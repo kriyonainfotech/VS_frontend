@@ -85,13 +85,13 @@ export function StaffRecords({ section, options, request, refresh, amountLabel }
         : !visible.length ? <div className="portal-empty" role="status">
           <p>No {title.toLowerCase()} match your search.</p>
           <button type="button" className="portal-secondary" onClick={() => setSearch('')}>Clear search</button>
-        </div> : <div className="portal-table-scroll" tabIndex={0} role="region" aria-label={title}><table>
+        </div> : <div className="portal-table-scroll" tabIndex={0} role="region" aria-label={title}><table className="vs-cards">
       <thead><tr><th>{student ? 'Student' : 'Floor'}</th><th>Seat</th><th>{student ? 'Shift' : 'Type'}</th>
         {phone && <th>Mobile</th>}{fees && <th>Membership payment</th>}{actions && <th>Actions</th>}</tr></thead>
-      <tbody>{visible.map((row) => <tr key={row.id ?? row._id}><td>{student ? row.name : row.floor}</td>
-        <td>{row.seat || 'Unassigned'}{student && row.floor && ` · ${row.floor}`}</td><td>{student ? row.shift || '—' : row.type}</td>
-        {phone && <td>{row.phone || '—'}</td>}{fees && <td>{row.seat ? (row.paid ? 'Paid' : 'Pending') : '—'}</td>}
-        {actions && <td><div className="staff-access-actions">{allowed('edit') && <button type="button" className="portal-secondary portal-icon-button"
+      <tbody>{visible.map((row) => <tr key={row.id ?? row._id}><td className="vs-card-head"><strong>{student ? row.name : row.floor}</strong></td>
+        <td data-label="Seat">{row.seat || 'Unassigned'}{student && row.floor && ` · ${row.floor}`}</td><td data-label={student ? 'Shift' : 'Type'}>{student ? row.shift || '—' : row.type}</td>
+        {phone && <td data-label="Mobile">{row.phone || '—'}</td>}{fees && <td data-label="Payment">{row.seat ? (row.paid ? 'Paid' : 'Pending') : '—'}</td>}
+        {actions && <td className="vs-card-actions"><div className="staff-access-actions">{allowed('edit') && <button type="button" className="portal-secondary portal-icon-button"
           title={`Edit ${row.name ?? row.seat}`} aria-label={`Edit ${row.name ?? row.seat}`} onClick={() => open('edit', row)}><ActionIcon name="edit" /></button>}
           {collectFees && row.feeCollection && <button type="button" className="portal-secondary" aria-haspopup="dialog"
             aria-label={`Record payment for ${row.name}`} onClick={() => open('payment', row)}><ActionIcon name="add" />Record payment</button>}

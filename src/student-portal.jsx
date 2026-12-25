@@ -211,7 +211,8 @@ function PortalShell({ title, navigation, defaultSection, accountName, accountEm
   const sidebarId = useId();
   const profileName = accountName || (accountEmail ? 'Student account' : 'Superadmin');
   const accountInitial = (accountName || accountEmail || profileName).trim().charAt(0).toUpperCase();
-  const [section, setSection] = useState(() => location.hash.slice(1));
+  const readHashSection = () => location.hash.slice(1).split('/')[0];
+  const [section, setSection] = useState(readHashSection);
   const activeSection = navigation.some(([id]) => id === section)
     ? section
     : defaultSection || navigation[0][0];
@@ -219,7 +220,7 @@ function PortalShell({ title, navigation, defaultSection, accountName, accountEm
 
   useEffect(() => {
     function syncSection() {
-      setSection(location.hash.slice(1));
+      setSection(readHashSection());
       window.scrollTo(0, 0);
     }
     window.addEventListener('hashchange', syncSection);
@@ -1146,12 +1147,12 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
                   </div> : membershipStatus !== 'Active' ? <p className="portal-muted">An active seat assignment is required for attendance.</p>
                   : <p className="portal-muted">Scan the QR code on your seat during your shift to mark attendance, or ask management for manual check-in.</p>}
                 <h3>Last 7 days</h3>
-                {attendanceDays.length ? <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Attendance records"><table>
+                {attendanceDays.length ? <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Attendance records"><table className="vs-cards">
                   <thead><tr><th scope="col">Date</th><th scope="col">Seat</th><th scope="col">Shift</th><th scope="col">Status</th></tr></thead>
                   <tbody>{attendanceDays.map((day) => {
                     const entry = data.attendance.find((record) => record.day === day);
-                    return <tr key={day}><td>{formatDate(day)}</td><td>{entry?.seat ?? '—'}</td><td>{entry?.shift ?? '—'}</td>
-                      <td>{entry ? 'Present' : 'Not marked'}</td></tr>;
+                    return <tr key={day}><td className="vs-card-head">{formatDate(day)}</td><td data-label="Seat">{entry?.seat ?? '—'}</td><td data-label="Shift">{entry?.shift ?? '—'}</td>
+                      <td data-label="Status" className="vs-card-full">{entry ? 'Present' : 'Not marked'}</td></tr>;
                   })}</tbody>
                 </table></div> : <p className="portal-muted">No days in your assignment fall within the last 7 days.</p>}
               </div>
@@ -1173,11 +1174,11 @@ export function StudentPortal({ request, session, initialData, onSignOut, setSes
                     setMessage('Reference submitted for verification.');
                   })} />
                 <h3>Payment history</h3>
-                {data.payments.length ? <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Payment records"><table>
+                {data.payments.length ? <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Payment records"><table className="vs-cards">
                   <thead><tr><th scope="col">Date</th><th scope="col">Amount</th><th scope="col">Method</th><th scope="col">Receipt</th></tr></thead>
                   <tbody>{data.payments.map((payment) =>
-                    <tr key={payment._id}><td>{formatDate(payment.date)}</td><td>{amountLabel(payment.amountPaise)}</td>
-                      <td>{payment.method}</td><td><button className="portal-secondary" onClick={() => showReceipt(payment)}>View</button></td></tr>)}</tbody>
+                    <tr key={payment._id}><td className="vs-card-head">{formatDate(payment.date)}</td><td data-label="Amount">{amountLabel(payment.amountPaise)}</td>
+                      <td data-label="Method">{payment.method}</td><td className="vs-card-actions"><button className="portal-secondary" onClick={() => showReceipt(payment)}>View</button></td></tr>)}</tbody>
                 </table></div> : <p className="portal-muted">No payments recorded yet.</p>}
               </div>
             </section>
@@ -2043,9 +2044,14 @@ export function StudentAdmin({ request, onSignOut, busy, error, session, setSess
   const [selectedStudentId, setSelectedStudentId] = useState(null);
   const [studentFocus, setStudentFocus] = useState(null);
   const [renewalFocus, setRenewalFocus] = useState(null);
-  const [selectedBranch, setSelectedBranch] = useState('');
+  const [selectedBranch, setSelectedBranch] = useState(() => isOwner ? (sessionStorage.getItem('vs_owner_branch') || '') : '');
   const branch = lockedBranch || selectedBranch;
-  const setBranch = (value) => { if (!lockedBranch) setSelectedBranch(value); };
+  const setBranch = (value) => {
+    if (lockedBranch) return;
+    setSelectedBranch(value);
+    if (value) sessionStorage.setItem('vs_owner_branch', value);
+    else sessionStorage.removeItem('vs_owner_branch');
+  };
   const [financeFilterTarget, setFinanceFilterTarget] = useState(null);
   const [collectionsRevision, setCollectionsRevision] = useState(0);
   const [settingsTab, setSettingsTab] = useState('general');
@@ -2350,7 +2356,7 @@ export function StudentAdmin({ request, onSignOut, busy, error, session, setSess
             }} />}
           {activeSection === 'enquiries' && <EnquiryInbox key={branch} request={request} branch={branch} />}
           {activeSection === 'finance' && <FinanceWorkspace request={request} today={data.today}
-            isOwner={isOwner}
+            isOwner={isOwner} canTransfer={can('transferFunds')}
             branch={branch} branches={branches} onBranchChange={setBranch} branchFilterTarget={financeFilterTarget}
             amountLabel={amountLabel} formatDate={formatDate} onPaymentVoided={({ student }) => {
               updateStudent(student);
@@ -2992,18 +2998,18 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
       {staff.length > 0 && <button type="button" className="portal-secondary" onClick={() => { setSearch(''); setCheckedEmails([]); }}>Clear filters</button>}
     </div> :
       <div className="staff-table-wrap" tabIndex={0} role="region" aria-label="Management roster">
-        <table><thead><tr><th scope="col">Management member</th><th scope="col">Mobile</th><th scope="col">Branch Admin</th>
+        <table className="vs-cards"><thead><tr><th scope="col">Management member</th><th scope="col">Mobile</th><th scope="col">Branch Admin</th>
           <th scope="col">Permissions</th><th scope="col">Actions</th></tr></thead>
         <tbody>{visible.map((person) => {
           const { email, name, phone, role, branch: assignedBranch, permissions: assigned = [] } = person;
           const avatar = (name || email).trim().charAt(0).toUpperCase();
           return <tr key={email}>
-            <td><div className="staff-identity"><span aria-hidden="true">{avatar}</span>
+            <td className="vs-card-head"><div className="staff-identity"><span aria-hidden="true">{avatar}</span>
               <div><strong>{name || email}</strong>{name && <small>{email}{role ? ` · ${role}` : ''}</small>}</div>
             </div></td>
             <td data-label="Mobile">{phone ? `+91 ${phone}` : '—'}</td>
             <td data-label="Branch Admin">{assignedBranch || <span className="portal-student-status portal-student-status--pending">Unassigned</span>}</td>
-            <td data-label="Permissions">
+            <td data-label="Permissions" className="vs-card-full">
               <button type="button" className="portal-secondary staff-permissions-trigger" aria-haspopup="dialog"
                 title={`View permissions for ${name || email}`}
                 aria-label={`View permissions for ${name || email} (${assigned.length})`}
@@ -3012,7 +3018,7 @@ function StaffRoster({ staff, branch, labels, working, onEdit, onPassword, onDel
                 <span>{assigned.length ? `${assigned.length} ${assigned.length === 1 ? 'permission' : 'permissions'}` : 'None'}</span>
               </button>
             </td>
-            <td><div className="staff-access-actions staff-roster-actions">
+            <td className="vs-card-actions"><div className="staff-access-actions staff-roster-actions">
               <button type="button" className="portal-secondary" disabled={working} aria-haspopup="dialog" title="Edit management"
                 aria-label={`Edit management details for ${name || email}`} onClick={() => onEdit(person)}><ActionIcon name="edit" /></button>
               <button type="button" className="portal-secondary" disabled={working} aria-haspopup="dialog" title="Change password"
@@ -3133,14 +3139,14 @@ function AttendanceRoster({ request, selection, query, canMark, canRemove }) {
           </div>
           {!visibleStudents.length && <p className="portal-muted" role="status">No students match your search.</p>}
           {!!visibleStudents.length && <div className="portal-table-scroll attendance-roster-table" tabIndex={0} role="region" aria-label="Attendance roster">
-            <table>
+            <table className="vs-cards">
               <thead><tr><th scope="col">Student</th><th scope="col">Seat</th>
                 {!selection.shift && <th scope="col">Shift</th>}
                 <th scope="col">Attendance</th></tr></thead>
               <tbody>{visibleStudents.map(({ _id, name, seat, floor, branch, shift, attendance, paymentPending }) => <tr key={_id}>
-                <th scope="row">{name}</th><td>{seat ?? '—'}{floor && ` · ${floor}`}</td>
-                {!selection.shift && <td>{shift ?? '—'}</td>}
-                <td>{attendance
+                <th scope="row" className="vs-card-head">{name}</th><td data-label="Seat">{seat ?? '—'}{floor && ` · ${floor}`}</td>
+                {!selection.shift && <td data-label="Shift">{shift ?? '—'}</td>}
+                <td data-label="Attendance" className="vs-card-full">{attendance
                   ? <span role="status">Present
                     {((selection.branch && attendance.branch !== selection.branch) ||
                       (selection.shift && attendance.shift !== selection.shift)) && ` · ${attendance.branch} / ${attendance.shift}`}
@@ -3855,7 +3861,7 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
       ) : (
         <div className="portal-card student-mgmt-table-card">
           <div className="portal-table-scroll" tabIndex={0} role="region" aria-label="Students table">
-            <table className="student-mgmt-table">
+            <table className="student-mgmt-table vs-cards">
               <thead>
                 <tr>
                   <th scope="col">S.No</th>
@@ -3900,22 +3906,22 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
                           <span>{index + 1}</span>
                         )}
                       </td>
-                      <td>
+                      <td className="vs-card-head">
                         <div className="student-mgmt-name">
                           <strong>{name}</strong>
                           {email && <small>{email}</small>}
                         </div>
                       </td>
-                      <td>{phone || '—'}</td>
-                      <td className="student-mgmt-seat">{rowSeat || '—'}</td>
-                      <td>
+                      <td data-label="Phone">{phone || '—'}</td>
+                      <td data-label="Seat" className="student-mgmt-seat">{rowSeat || '—'}</td>
+                      <td data-label="Shift">
                         {rowShift ? (
                           <span className="shift-pill" data-shift-color={shiftColorKey(rowShift)}>
                             {shiftDisplayName(rowShift)}
                           </span>
                         ) : <span className="portal-muted">Unassigned</span>}
                       </td>
-                      <td className="student-mgmt-duration">
+                      <td data-label="Duration" className="student-mgmt-duration">
                         {duration}
                         {otherSubs.some((term) => term.status === 'Upcoming') && (
                           <button type="button" className="student-mgmt-expand-btn"
@@ -3925,7 +3931,7 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
                           </button>
                         )}
                       </td>
-                      <td onClick={(event) => event.stopPropagation()} className="student-mgmt-payment-cell">
+                      <td data-label="Payment" onClick={(event) => event.stopPropagation()} className="student-mgmt-payment-cell vs-card-full">
                         {canOpenPayment ? (
                           <div className="student-mgmt-payment-inline">
                             {canChangePayment ? <div className="owner-payment-status-picker student-mgmt-payment-picker"
@@ -4002,7 +4008,7 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
                           </div>
                         ) : <span className="portal-muted">—</span>}
                       </td>
-                      <td onClick={(event) => event.stopPropagation()}>
+                      <td className="vs-card-actions" onClick={(event) => event.stopPropagation()}>
                         <div className="student-mgmt-actions">
                           <button type="button" className="student-mgmt-icon-btn" title={`View ${name}`} aria-label={`View ${name}`}
                             onClick={() => openDetail(_id)}>
@@ -4023,7 +4029,7 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
                       <tr id={`subscriptions-${_id}`} className="student-mgmt-expand-row">
                         <td colSpan={8}>
                           <div className="student-mgmt-sub-panel">
-                            <table className="student-mgmt-sub-table" aria-label={`Additional subscriptions for ${name}`}>
+                            <table className="student-mgmt-sub-table vs-cards" aria-label={`Additional subscriptions for ${name}`}>
                               <thead>
                                 <tr>
                                   <th scope="col">Subscription</th>
@@ -4037,7 +4043,7 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
                               <tbody>
                                 {otherSubs.map((row, idx) => (
                                   <tr key={`${row.validFrom}/${row.validUntil}`}>
-                                    <td>
+                                    <td className="vs-card-head">
                                       <span className="student-mgmt-sub-label">
                                         <strong>Subscription {idx + 2}</strong>
                                         <span className="sdp-sub-status"
@@ -4047,19 +4053,19 @@ function StudentWorkspace({ students, allStudents, branch, seats, shifts, shiftD
                                         </span>
                                       </span>
                                     </td>
-                                    <td className="student-mgmt-seat">{row.seat || '—'}</td>
-                                    <td>
+                                    <td data-label="Seat" className="student-mgmt-seat">{row.seat || '—'}</td>
+                                    <td data-label="Shift">
                                       {row.shift ? (
                                         <span className="shift-pill" data-shift-color={shiftColorKey(row.shift)}>
                                           {shiftDisplayName(row.shift)}
                                         </span>
                                       ) : '—'}
                                     </td>
-                                    <td className="student-mgmt-duration">
+                                    <td data-label="Duration" className="student-mgmt-duration">
                                       {formatDate(row.validFrom)} – {formatDate(row.validUntil)}
                                     </td>
-                                    <td>{row.feePaise != null ? amountLabel(row.feePaise) : '—'}</td>
-                                    <td>
+                                    <td data-label="Fee">{row.feePaise != null ? amountLabel(row.feePaise) : '—'}</td>
+                                    <td data-label="Payment">
                                       <span className={`student-mgmt-sub-pay${row.paid ? ' is-paid' : ' is-pending'}`}>
                                         {row.paid ? 'Paid' : `Pending${row.balancePaise ? ` · ${amountLabel(row.balancePaise)}` : ''}`}
                                       </span>

@@ -1,0 +1,331 @@
+/* Compact responsive table-to-card layout for sm & md viewports (<= 64rem / 1024px).
+   Desktop (> 64rem) and print always keep full tabular layout. */
+@media screen and (max-width: 64rem) {
+  .portal .portal-table-scroll:has(.vs-cards),
+  .portal .staff-table-wrap:has(.vs-cards) {
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+    background: transparent;
+  }
+
+  .portal .attendance-roster-table:has(.vs-cards) {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .portal table.vs-cards {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    border-collapse: separate;
+  }
+
+  .portal table.vs-cards > thead {
+    display: none;
+  }
+
+  .portal table.vs-cards > tbody,
+  .portal table.vs-cards > tfoot {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+    width: 100%;
+  }
+
+  .portal table.vs-cards > tfoot {
+    margin-top: 0.55rem;
+    background: transparent;
+  }
+
+  .portal table.vs-cards > tbody > tr,
+  .portal table.vs-cards > tfoot > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 0.35rem 0.65rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--vs-line, #ded7ca);
+    border-radius: 0.65rem;
+    background: var(--vs-white, #fff);
+  }
+
+  .portal table.vs-cards > tfoot > tr {
+    grid-column: 1 / -1;
+    background: #faf8f3;
+  }
+
+  .portal table.vs-cards > tbody > tr:nth-child(even) {
+    background: var(--vs-white, #fff);
+  }
+
+  .portal table.vs-cards > tbody > tr > :is(th, td),
+  .portal table.vs-cards > tfoot > tr > :is(th, td) {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    font-size: 0.82rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  .portal table.vs-cards > tbody > tr > :is(th, td)[data-label]::before,
+  .portal table.vs-cards > tfoot > tr > :is(th, td)[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.63rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--vs-muted, #6f675b);
+  }
+
+  .portal table.vs-cards > tbody > tr > .vs-card-full,
+  .portal table.vs-cards > tfoot > tr > .vs-card-full {
+    grid-column: 1 / -1;
+  }
+
+  .portal table.vs-cards > tbody > tr > .vs-card-head,
+  .portal table.vs-cards > tfoot > tr > .vs-card-head {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.5rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--vs-line, #ded7ca);
+    font-size: 0.88rem;
+  }
+
+  .portal table.vs-cards > tbody > tr > .vs-card-head::before,
+  .portal table.vs-cards > tfoot > tr > .vs-card-head::before {
+    content: none;
+  }
+
+  .portal table.vs-cards > tbody > tr > .vs-card-head > small {
+    width: 100%;
+  }
+
+  .portal table.vs-cards > tbody > tr > .vs-card-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--vs-line, #ded7ca);
+  }
+
+  .portal table.vs-cards > tbody > tr > .vs-card-actions::before {
+    content: none;
+  }
+
+  .portal table.vs-cards > tbody > tr > .vs-card-actions:empty {
+    display: none;
+  }
+
+  .portal table.vs-cards > tbody > tr > td.rev-num,
+  .portal table.vs-cards > tfoot > tr > td.rev-num {
+    text-align: left;
+  }
+
+  .portal table.vs-cards td small {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--portal-muted, #6f675b);
+  }
+
+  /* Single-row summary tables & expanded subscription rows span full width */
+  .portal table.vs-cards--single > tbody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .portal table.vs-cards > tbody > tr.student-mgmt-expand-row {
+    grid-column: 1 / -1;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .portal table.vs-cards > tbody > tr.student-mgmt-expand-row > td {
+    display: block;
+  }
+
+  .portal table.vs-cards > tbody > tr.finance-print-only {
+    display: none;
+  }
+
+  /* Student management compact cards */
+  .portal .student-mgmt-table-card {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  .portal table.student-mgmt-table.vs-cards > tbody > tr > td.student-mgmt-sno {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--vs-muted, #6f675b);
+  }
+
+  .portal table.student-mgmt-table.vs-cards > tbody > tr[data-selected="true"] > td:first-child {
+    box-shadow: none;
+  }
+
+  .portal table.student-mgmt-table.vs-cards > tbody > tr[data-selected="true"] {
+    border-color: var(--vs-gold, #d6aa4a);
+  }
+
+  .portal table.student-mgmt-table.vs-cards .student-mgmt-name {
+    gap: 0.1rem;
+  }
+
+  .portal table.student-mgmt-table.vs-cards .student-mgmt-payment-inline {
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .portal table.student-mgmt-table.vs-cards .student-mgmt-actions {
+    justify-content: flex-end;
+    gap: 0.3rem;
+  }
+
+  .portal table.student-mgmt-sub-table.vs-cards > tbody {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.4rem;
+  }
+
+  .portal table.student-mgmt-sub-table.vs-cards > tbody > tr {
+    background: var(--vs-paper, #f9f5ec);
+    padding: 0.5rem 0.65rem;
+  }
+
+  /* Owner payment summary card */
+  .portal .owner-payment-summary .owner-payment-table.vs-cards {
+    min-width: 0;
+  }
+
+  .portal .owner-payment-table.vs-cards .owner-payment-status-actions {
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .portal .owner-payment-table.vs-cards .owner-payment-actions-row {
+    display: block;
+  }
+
+  .portal .owner-payment-table.vs-cards .owner-payment-actions-row > td {
+    display: block;
+  }
+
+  /* Management roster compact identity & actions */
+  .portal table.vs-cards .staff-identity {
+    gap: 0.55rem;
+  }
+
+  .portal table.vs-cards .staff-roster-actions {
+    justify-content: flex-end;
+  }
+
+  /* Finance compact container padding on sm & md */
+  .portal .finance-workspace .finance-ledger,
+  .portal .rev-table-card {
+    padding: 0.7rem;
+  }
+
+  .portal .rev-table-head {
+    padding: 0 0 0.55rem;
+    border-bottom: 0;
+  }
+
+  .portal .finance-ledger .portal-table-scroll:has(.vs-cards) {
+    margin-top: 0.6rem;
+  }
+}
+
+/* Single column cards & tighter spacing on small phones (<= 40rem / 640px) */
+@media screen and (max-width: 40rem) {
+  .portal table.vs-cards > tbody,
+  .portal table.vs-cards > tfoot {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.45rem;
+  }
+
+  .portal table.vs-cards > tbody > tr,
+  .portal table.vs-cards > tfoot > tr {
+    padding: 0.55rem 0.65rem;
+    gap: 0.3rem 0.5rem;
+  }
+
+  .portal .finance-controls {
+    padding: 0.45rem 0.5rem;
+    gap: 0.45rem;
+  }
+
+  .portal .finance-views {
+    width: 100%;
+    display: flex;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+
+  .portal .finance-views button {
+    flex: 1 0 auto;
+    padding: 0.25rem 0.65rem;
+    font-size: 0.82rem;
+    min-height: 2rem;
+    white-space: nowrap;
+  }
+
+  .portal .finance-report-filters {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .portal .finance-accounts-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.55rem;
+  }
+
+  .portal .finance-account-card {
+    padding: 0.75rem;
+    gap: 0.65rem;
+  }
+
+  .portal .finance-account-balance dd {
+    font-size: 1.45rem;
+  }
+
+  .portal .finance-section-heading {
+    gap: 0.4rem;
+  }
+
+  .portal .student-action-dialog.finance-transfer-dialog,
+  .portal .student-action-dialog.finance-account-create {
+    width: min(100% - 1rem, 44rem);
+    max-height: calc(100dvh - 1rem);
+    padding: 0.9rem;
+  }
+
+  .portal .finance-transfer-accounts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.65rem;
+  }
+
+  .portal .finance-workspace .finance-ledger,
+  .portal .rev-table-card {
+    padding: 0.55rem;
+  }
+}
