@@ -2,18 +2,28 @@ import visionSpaceLogo from './vision-space-logo.png';
 
 const pageWidth = 1000;
 const pageHeight = 1414;
-const margin = 64;
+const margin = 58;
 const contentWidth = pageWidth - margin * 2;
 
-const EMERALD = '#009966';
-const RED = '#e11d48';
-const INK = '#111827';
-const MUTED = '#6b7280';
-const SUBTLE = '#4b5563';
-const BORDER = '#d1d5db';
-const LIGHT_BORDER = '#e5e7eb';
-const HEADER_BG = '#f3f4f6';
+// Vision Space Brand Palette (matches website, dashboard, and logo)
+const CHARCOAL = '#242528';
+const CHARCOAL_DEEP = '#18191b';
+const GOLD = '#efb344';
+const BRONZE = '#765018';
+const GOLD_SOFT = '#fbefd8';
+const CREAM = '#f7f5f0';
+const CREAM_SOFT = '#fbfaf7';
+const SILVER = '#c5c6c8';
+const INK = '#222326';
+const MUTED = '#595b61';
+const SUBTLE = '#43454a';
+const BORDER = '#dedbd4';
+const LIGHT_BORDER = '#ebe8e1';
 const WHITE = '#ffffff';
+const PAID_GREEN = '#166534';
+const PAID_BG = '#dcfce7';
+const DUE_TEXT = '#9a3412';
+const DUE_BG = '#ffedd5';
 
 const DEFAULT_TERMS = [
   'All users are required to maintain silence to ensure a peaceful study environment.',
@@ -79,7 +89,7 @@ function formatRs(paise) {
     minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: hasDecimals ? 2 : 0,
   }).format(rupees);
-  return `Rs ${formatted}`;
+  return `Rs. ${formatted}`;
 }
 
 function numberToIndianWords(input) {
@@ -148,29 +158,28 @@ function formatTimestamp(now = new Date()) {
   return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
-export async function createReceiptPdf(title, sections, meta = null) {
+async function loadFonts() {
   await Promise.all([
-    document.fonts.load('700 28px "DM Sans"'),
-    document.fonts.load('600 20px "DM Sans"'),
-    document.fonts.load('400 18px "DM Sans"'),
+    document.fonts.load('700 28px "Montserrat"').catch(() => {}),
+    document.fonts.load('500 14px "Montserrat"').catch(() => {}),
+    document.fonts.load('700 28px "DM Sans"').catch(() => {}),
+    document.fonts.load('600 20px "DM Sans"').catch(() => {}),
+    document.fonts.load('400 18px "DM Sans"').catch(() => {}),
   ]);
-  const logo = await loadImage(visionSpaceLogo);
+}
 
-  const canvas = document.createElement('canvas');
-  canvas.width = pageWidth;
-  canvas.height = pageHeight;
-  const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) throw new Error('PDF preview is unavailable.');
-
-  function drawText(value, x, y, { size = 18, weight = 400, color = INK, align = 'left', maxWidth } = {}) {
-    ctx.font = `${weight} ${size}px "DM Sans", sans-serif`;
+function createHelpers(ctx) {
+  function drawText(value, x, y, { size = 18, weight = 400, color = INK, align = 'left', family = '"DM Sans", sans-serif', maxWidth, letterSpacing } = {}) {
+    ctx.font = `${weight} ${size}px ${family}`;
     ctx.fillStyle = color;
     ctx.textAlign = align;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = letterSpacing || '0px';
     ctx.fillText(String(value ?? ''), x, y, maxWidth);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   }
 
-  function wrapLines(value, maxWidth, size = 18, weight = 400) {
-    ctx.font = `${weight} ${size}px "DM Sans", sans-serif`;
+  function wrapLines(value, maxWidth, size = 18, weight = 400, family = '"DM Sans", sans-serif') {
+    ctx.font = `${weight} ${size}px ${family}`;
     const words = String(value ?? '').split(/\s+/).filter(Boolean);
     if (!words.length) return [''];
     const lines = [];
@@ -188,225 +197,375 @@ export async function createReceiptPdf(title, sections, meta = null) {
     return lines;
   }
 
-  function drawSectionHeader(label, y) {
-    drawText(String(label).toUpperCase(), margin, y, { size: 21, weight: 700, color: EMERALD });
-    ctx.strokeStyle = EMERALD;
-    ctx.lineWidth = 2.5;
+  function drawBrandHeader({ logo, badgeLabel, rightMetaTop, rightMetaBottom, subtitle, phone }) {
+    const headerHeight = 196;
+    const grad = ctx.createLinearGradient(0, 0, pageWidth, headerHeight);
+    grad.addColorStop(0, CHARCOAL);
+    grad.addColorStop(1, CHARCOAL_DEEP);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, pageWidth, headerHeight);
+
+    // Subtle warm radial glow top-right
+    const glow = ctx.createRadialGradient(pageWidth - 120, 40, 20, pageWidth - 120, 40, 340);
+    glow.addColorStop(0, 'rgba(239, 179, 68, 0.16)');
+    glow.addColorStop(1, 'rgba(239, 179, 68, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, pageWidth, headerHeight);
+
+    // Gold accent stripe along bottom of header
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(0, headerHeight - 6, pageWidth, 6);
+
+    // Logo badge (crop VS monogram cleanly)
+    const logoSize = 96;
+    const logoX = margin;
+    const logoY = 46;
+    ctx.save();
+    ctx.fillStyle = '#1b1c1f';
+    ctx.strokeStyle = 'rgba(239, 179, 68, 0.45)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(margin, y + 18);
-    ctx.lineTo(margin + contentWidth, y + 18);
+    ctx.roundRect(logoX, logoY, logoSize, logoSize, 16);
+    ctx.fill();
     ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(logoX + 12, logoY + 12, logoSize - 24, logoSize - 24, 10);
+    ctx.clip();
+    if (logo) {
+      // Crop the baked-in wordmark so only the VS monogram displays beside live text
+      const srcW = logo.naturalWidth || 1455;
+      const srcH = Math.round((logo.naturalHeight || 1608) * 0.79);
+      ctx.drawImage(logo, 0, 0, srcW, srcH, logoX + 12, logoY + 12, logoSize - 24, logoSize - 24);
+    } else {
+      drawText('VS', logoX + logoSize / 2, logoY + logoSize / 2, {
+        size: 36, weight: 700, color: GOLD, align: 'center', family: '"Montserrat", sans-serif',
+      });
+    }
+    ctx.restore();
+
+    // Brand wordmark matching logo font
+    const brandX = logoX + logoSize + 24;
+    drawText('VISION SPACE', brandX, logoY + 24, {
+      size: 30, weight: 700, color: WHITE, family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '3.5px',
+    });
+    drawText('READING HALL', brandX, logoY + 53, {
+      size: 13, weight: 500, color: GOLD, family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '3.8px',
+    });
+
+    // Branch address / phone
+    const addrLines = wrapLines(subtitle || 'Self-study reading hall', 460, 15, 400).slice(0, 2);
+    let infoY = logoY + 80;
+    for (const line of addrLines) {
+      drawText(line, brandX, infoY, { size: 15, weight: 400, color: SILVER });
+      infoY += 20;
+    }
+    if (phone) {
+      drawText(`Contact: ${phone}`, brandX, infoY, { size: 15, weight: 400, color: SILVER });
+    }
+
+    // Right badge + date
+    const rightX = margin + contentWidth;
+    ctx.font = '700 15px "Montserrat", "DM Sans", sans-serif';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '1.8px';
+    const badgeW = Math.max(176, ctx.measureText(badgeLabel).width + 38);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    const badgeH = 38;
+    const badgeX = rightX - badgeW;
+    const badgeY = logoY + 4;
+    ctx.fillStyle = GOLD;
+    ctx.beginPath();
+    ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 999);
+    ctx.fill();
+    drawText(badgeLabel, badgeX + badgeW / 2, badgeY + badgeH / 2 + 1, {
+      size: 14, weight: 700, color: CHARCOAL_DEEP, align: 'center', family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1.8px',
+    });
+
+    if (rightMetaTop) {
+      drawText(rightMetaTop, rightX, badgeY + 62, { size: 14, weight: 400, color: SILVER, align: 'right' });
+    }
+    if (rightMetaBottom) {
+      drawText(rightMetaBottom, rightX, badgeY + 86, { size: 19, weight: 600, color: WHITE, align: 'right' });
+    }
+
+    return headerHeight;
+  }
+
+  function drawSectionHeader(label, y) {
+    ctx.fillStyle = CREAM;
+    ctx.beginPath();
+    ctx.roundRect(margin, y - 18, contentWidth, 38, 6);
+    ctx.fill();
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(margin, y - 18, 5, 38);
+    drawText(String(label).toUpperCase(), margin + 18, y + 1, {
+      size: 14, weight: 700, color: BRONZE, family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1.8px',
+    });
     return y + 48;
   }
 
-  // White background + top emerald bar
+  function drawFooter(now) {
+    const footerLineY = pageHeight - 78;
+    ctx.strokeStyle = BORDER;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(margin, footerLineY);
+    ctx.lineTo(margin + contentWidth, footerLineY);
+    ctx.stroke();
+
+    drawText(`Generated on: ${formatTimestamp(now)}`, margin, footerLineY + 28, { size: 14, weight: 400, color: MUTED });
+    drawText('VISION SPACE  ·  READING HALL', margin + contentWidth, footerLineY + 28, {
+      size: 13, weight: 700, color: BRONZE, align: 'right', family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1.8px',
+    });
+
+    ctx.fillStyle = CHARCOAL;
+    ctx.fillRect(0, pageHeight - 14, pageWidth, 14);
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(0, pageHeight - 14, Math.round(pageWidth * 0.35), 14);
+  }
+
+  return { drawText, wrapLines, drawBrandHeader, drawSectionHeader, drawFooter };
+}
+
+export async function createReceiptPdf(title, sections, meta = null) {
+  await loadFonts();
+  const logo = await loadImage(visionSpaceLogo);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = pageWidth;
+  canvas.height = pageHeight;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('PDF preview is unavailable.');
+
+  const { drawText, wrapLines, drawBrandHeader, drawSectionHeader, drawFooter } = createHelpers(ctx);
+  const now = new Date();
+  const rightX = margin + contentWidth;
+
   ctx.textBaseline = 'middle';
   ctx.fillStyle = WHITE;
   ctx.fillRect(0, 0, pageWidth, pageHeight);
-  ctx.fillStyle = EMERALD;
-  ctx.fillRect(0, 0, pageWidth, 16);
 
-  // Header left: logo + VisionSpace + branch address & contact
-  const now = new Date();
-  const headerTop = 58;
-  const logoSize = 90;
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(margin, headerTop, logoSize, logoSize, 8);
-  ctx.clip();
-  if (logo) {
-    ctx.drawImage(logo, margin, headerTop, logoSize, logoSize);
-  } else {
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(margin, headerTop, logoSize, logoSize);
-    drawText('VS', margin + logoSize / 2, headerTop + logoSize / 2, { size: 36, weight: 700, color: '#e5b84b', align: 'center' });
-  }
-  ctx.restore();
+  // Subtle decorative outer frame
+  ctx.strokeStyle = LIGHT_BORDER;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 20, pageWidth - 40, pageHeight - 40);
 
-  const brandX = margin + logoSize + 24;
-  drawText('VisionSpace', brandX, headerTop + 20, { size: 34, weight: 700, color: EMERALD });
-  const branchAddress = meta?.branchAddress || meta?.branchName || 'Vision Space Reading Hall';
-  const branchPhone = meta?.branchPhone || '';
-  const addrLines = wrapLines(branchAddress, 440, 17, 400).slice(0, 2);
-  let infoY = headerTop + 56;
-  for (const line of addrLines) {
-    drawText(line, brandX, infoY, { size: 17, weight: 400, color: SUBTLE });
-    infoY += 24;
-  }
-  if (branchPhone) {
-    drawText(`Contact: ${branchPhone}`, brandX, infoY, { size: 17, weight: 400, color: SUBTLE });
-  }
+  const headerBottom = drawBrandHeader({
+    logo,
+    badgeLabel: 'PAYMENT RECEIPT',
+    rightMetaTop: meta?.receiptNumber
+      ? `Receipt #${String(meta.receiptNumber).slice(-8).toUpperCase()}`
+      : (meta?.generatedDateLabel || 'Receipt Date'),
+    rightMetaBottom: formatDmy(meta?.generatedAt || now),
+    subtitle: meta?.branchAddress || meta?.branchName || 'Vision Space Reading Hall',
+    phone: meta?.branchPhone || '',
+  });
 
-  // Header right: RECEIPT + Generated date
-  const rightX = margin + contentWidth;
-  drawText('RECEIPT', rightX, headerTop + 20, { size: 28, weight: 700, color: RED, align: 'right' });
-  drawText(meta?.generatedDateLabel || 'Generated date', rightX, headerTop + 58, { size: 16, weight: 400, color: MUTED, align: 'right' });
-  drawText(formatDmy(meta?.generatedAt || now), rightX, headerTop + 84, { size: 18, weight: 600, color: INK, align: 'right' });
+  let y = headerBottom + 48;
 
-  let y = headerTop + logoSize + 64;
-
-  // Fallback for legacy callers without meta
   if (!meta) {
     for (const { heading, rows } of sections) {
       if (!rows.length) continue;
       y = drawSectionHeader(heading, y);
       for (const [label, value] of rows) {
-        drawText(`${label}:`, margin, y, { size: 18, weight: 600, color: INK });
-        drawText(value, margin + 260, y, { size: 18, weight: 400, color: SUBTLE, maxWidth: contentWidth - 260 });
+        drawText(`${label}:`, margin + 12, y, { size: 17, weight: 600, color: INK });
+        drawText(value, margin + 260, y, { size: 17, weight: 400, color: SUBTLE, maxWidth: contentWidth - 270 });
         y += 34;
       }
-      y += 28;
+      y += 22;
     }
   } else {
     // 1. STUDENT INFORMATION
     y = drawSectionHeader(meta.labels?.studentInfo || 'STUDENT INFORMATION', y);
-    const colGap = 40;
-    const colWidth = (contentWidth - colGap) / 2;
-    const leftLabelX = margin;
-    const leftValX = margin + 150;
-    const rightLabelX = margin + colWidth + colGap;
-    const rightValX = rightLabelX + 170;
+
+    const colGap = 36;
+    const colWidth = (contentWidth - colGap - 36) / 2;
+    const leftLabelX = margin + 18;
+    const leftValX = margin + 152;
+    const rightLabelX = margin + 18 + colWidth + colGap;
+    const rightValX = rightLabelX + 162;
 
     const studentRows = [
-      ['Name:', meta.studentName || 'N/A', 'Address:', meta.studentAddress || 'N/A'],
-      ['Member ID:', meta.memberId || 'N/A', 'Email:', meta.studentEmail || 'N/A'],
-      ['Phone:', meta.studentPhone || 'N/A', 'Registration Date:', meta.registrationDate ? formatDmy(meta.registrationDate) : 'N/A'],
+      ['Name', meta.studentName || 'N/A', 'Address', meta.studentAddress || 'N/A'],
+      ['Member ID', meta.memberId || 'N/A', 'Email', meta.studentEmail || 'N/A'],
+      ['Phone', meta.studentPhone || 'N/A', 'Joined On', meta.registrationDate ? formatDmy(meta.registrationDate) : 'N/A'],
     ];
 
-    for (const [lLabel, lVal, rLabel, rVal] of studentRows) {
-      const leftLines = wrapLines(lVal, colWidth - 150, 17, 400).slice(0, 2);
-      const rightLines = wrapLines(rVal, colWidth - 170, 17, 400).slice(0, 2);
-      drawText(lLabel, leftLabelX, y, { size: 17, weight: 700, color: INK });
-      leftLines.forEach((line, i) => drawText(line, leftValX, y + i * 24, { size: 17, weight: 400, color: SUBTLE }));
-      drawText(rLabel, rightLabelX, y, { size: 17, weight: 700, color: INK });
-      rightLines.forEach((line, i) => drawText(line, rightValX, y + i * 24, { size: 17, weight: 400, color: SUBTLE }));
-      y += Math.max(leftLines.length, rightLines.length) * 24 + 14;
-    }
-    y += 28;
+    const cardStartY = y - 14;
+    let measureY = y + 4;
+    const preparedRows = studentRows.map(([lLabel, lVal, rLabel, rVal]) => {
+      const leftLines = wrapLines(lVal, colWidth - 134, 16.5, 500).slice(0, 2);
+      const rightLines = wrapLines(rVal, colWidth - 162, 16.5, 500).slice(0, 2);
+      const rowH = Math.max(leftLines.length, rightLines.length) * 23 + 16;
+      const item = { lLabel, leftLines, rLabel, rightLines, top: measureY, rowH };
+      measureY += rowH;
+      return item;
+    });
+
+    const cardHeight = measureY - cardStartY + 4;
+    ctx.fillStyle = CREAM_SOFT;
+    ctx.strokeStyle = BORDER;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(margin, cardStartY, contentWidth, cardHeight, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    preparedRows.forEach(({ lLabel, leftLines, rLabel, rightLines, top }, idx) => {
+      drawText(lLabel, leftLabelX, top, { size: 14, weight: 700, color: MUTED });
+      leftLines.forEach((line, i) => drawText(line, leftValX, top + i * 23, { size: 16.5, weight: 500, color: INK }));
+      drawText(rLabel, rightLabelX, top, { size: 14, weight: 700, color: MUTED });
+      rightLines.forEach((line, i) => drawText(line, rightValX, top + i * 23, { size: 16.5, weight: 500, color: INK }));
+      if (idx < preparedRows.length - 1) {
+        const sepY = top + preparedRows[idx].rowH - 12;
+        ctx.strokeStyle = LIGHT_BORDER;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(margin + 18, sepY);
+        ctx.lineTo(rightX - 18, sepY);
+        ctx.stroke();
+      }
+    });
+
+    y = cardStartY + cardHeight + 42;
 
     // 2. SUBSCRIPTION DETAILS
     y = drawSectionHeader(meta.labels?.subscriptionDetails || 'SUBSCRIPTION DETAILS', y);
-    const colDesc = margin + 14;
-    const colDur = margin + 350;
-    const colMode = margin + 625;
-    const colAmt = margin + contentWidth - 14;
+    const colDesc = margin + 18;
+    const colDur = margin + 355;
+    const colMode = margin + 620;
+    const colAmt = rightX - 18;
 
-    // Table header bar
-    ctx.fillStyle = HEADER_BG;
-    ctx.fillRect(margin, y - 14, contentWidth, 44);
-    drawText('Description', colDesc, y + 8, { size: 17, weight: 700, color: INK });
-    drawText('Duration', colDur, y + 8, { size: 17, weight: 700, color: INK });
-    drawText('Payment Mode', colMode, y + 8, { size: 17, weight: 700, color: INK });
-    drawText('Amount', colAmt, y + 8, { size: 17, weight: 700, color: INK, align: 'right' });
-    y += 52;
+    // Charcoal table header
+    ctx.fillStyle = CHARCOAL;
+    ctx.beginPath();
+    ctx.roundRect(margin, y - 14, contentWidth, 44, [8, 8, 0, 0]);
+    ctx.fill();
+    drawText('DESCRIPTION', colDesc, y + 8, { size: 13.5, weight: 700, color: GOLD, family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1px' });
+    drawText('DURATION', colDur, y + 8, { size: 13.5, weight: 700, color: GOLD, family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1px' });
+    drawText('PAYMENT MODE', colMode, y + 8, { size: 13.5, weight: 700, color: GOLD, family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1px' });
+    drawText('AMOUNT', colAmt, y + 8, { size: 13.5, weight: 700, color: GOLD, align: 'right', family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1px' });
 
-    const descLines = wrapLines(meta.description || 'Library Membership', 320, 17, 400).slice(0, 2);
     const totalPaise = meta.totalAmountPaise ?? meta.amountPaidPaise ?? 0;
     const paidPaise = meta.amountPaidPaise ?? 0;
     const balancePaise = meta.balanceDuePaise ?? Math.max(0, totalPaise - paidPaise);
 
-    descLines.forEach((line, i) => drawText(line, colDesc, y + i * 24, { size: 17, weight: 400, color: SUBTLE }));
-    drawText(meta.durationText || '—', colDur, y, { size: 17, weight: 400, color: SUBTLE, maxWidth: 260 });
-    drawText(meta.paymentMode || '—', colMode, y, { size: 17, weight: 400, color: SUBTLE, maxWidth: 130 });
-    drawText(formatRs(totalPaise), colAmt, y, { size: 17, weight: 400, color: INK, align: 'right' });
-
-    y += Math.max(descLines.length, 1) * 24 + 16;
-    ctx.strokeStyle = LIGHT_BORDER;
+    const descLines = wrapLines(meta.description || 'Library Membership', 320, 17, 600).slice(0, 2);
+    const bodyHeight = Math.max(descLines.length, 1) * 24 + 34;
+    const bodyY = y + 30;
+    ctx.fillStyle = WHITE;
+    ctx.strokeStyle = BORDER;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(margin, y);
-    ctx.lineTo(margin + contentWidth, y);
+    ctx.roundRect(margin, bodyY, contentWidth, bodyHeight, [0, 0, 8, 8]);
+    ctx.fill();
     ctx.stroke();
-    y += 42;
+
+    const rowTextY = bodyY + 26;
+    descLines.forEach((line, i) => drawText(line, colDesc, rowTextY + i * 24, { size: 17, weight: 600, color: INK }));
+    drawText(meta.durationText || '—', colDur, rowTextY, { size: 16.5, weight: 400, color: SUBTLE, maxWidth: 250 });
+    drawText(meta.paymentMode || '—', colMode, rowTextY, { size: 16.5, weight: 500, color: SUBTLE, maxWidth: 140 });
+    drawText(formatRs(totalPaise), colAmt, rowTextY, { size: 17.5, weight: 700, color: INK, align: 'right' });
+
+    y = bodyY + bodyHeight + 42;
 
     // 3. PAYMENT SUMMARY
     y = drawSectionHeader(meta.labels?.paymentSummary || 'PAYMENT SUMMARY', y);
-    const boxWidth = 370;
-    const boxX = margin + contentWidth - boxWidth;
+    const boxWidth = 376;
+    const boxX = rightX - boxWidth;
     const boxY = y - 10;
-    const boxHeight = 132;
+    const boxHeight = 152;
 
-    // Left: Amount in Words
-    drawText('Amount in Words:', margin, y + 8, { size: 18, weight: 700, color: INK });
-    const wordsText = amountInWords(totalPaise);
-    const wordsLines = wrapLines(wordsText, boxX - margin - 32, 17, 400).slice(0, 3);
-    wordsLines.forEach((line, i) => drawText(line, margin, y + 40 + i * 25, { size: 17, weight: 400, color: SUBTLE }));
+    // Left: Amount in Words card + metadata
+    const leftBoxW = boxX - margin - 24;
+    ctx.fillStyle = CREAM_SOFT;
+    ctx.strokeStyle = LIGHT_BORDER;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(margin, boxY, leftBoxW, boxHeight, 10);
+    ctx.fill();
+    ctx.stroke();
 
-    if (meta.receiptNumber) {
-      drawText(`Receipt No: ${String(meta.receiptNumber).slice(-8).toUpperCase()}`, margin, y + 112, { size: 14, weight: 400, color: MUTED });
-    }
+    drawText('AMOUNT IN WORDS', margin + 18, boxY + 26, {
+      size: 12.5, weight: 700, color: BRONZE, family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '1.2px',
+    });
+    const wordsLines = wrapLines(amountInWords(totalPaise), leftBoxW - 36, 16.5, 500).slice(0, 3);
+    wordsLines.forEach((line, i) => drawText(line, margin + 18, boxY + 56 + i * 24, { size: 16.5, weight: 500, color: INK }));
+
     if (meta.upiReference) {
-      drawText(`UPI Ref: ${meta.upiReference}`, margin, y + 132, { size: 14, weight: 400, color: MUTED });
+      drawText(`UPI Ref: ${meta.upiReference}`, margin + 18, boxY + boxHeight - 24, { size: 14, weight: 500, color: MUTED });
+    } else if (meta.receiptNumber) {
+      drawText(`Receipt No: ${String(meta.receiptNumber).slice(-8).toUpperCase()}`, margin + 18, boxY + boxHeight - 24, { size: 14, weight: 500, color: MUTED });
     }
 
-    // Right: Summary box
-    ctx.fillStyle = '#fafafa';
-    ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+    // Right: Summary box with subtle gold header edge
+    ctx.fillStyle = WHITE;
     ctx.strokeStyle = BORDER;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(boxX, boxY, boxWidth, boxHeight);
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 10);
+    ctx.fill();
+    ctx.stroke();
 
-    drawText('Total Amount:', boxX + 20, boxY + 28, { size: 18, weight: 700, color: INK });
-    drawText(formatRs(totalPaise), boxX + boxWidth - 20, boxY + 28, { size: 18, weight: 600, color: INK, align: 'right' });
+    drawText('Total Amount', boxX + 20, boxY + 32, { size: 16.5, weight: 500, color: SUBTLE });
+    drawText(formatRs(totalPaise), boxX + boxWidth - 20, boxY + 32, { size: 17.5, weight: 600, color: INK, align: 'right' });
 
-    drawText('Amount Paid:', boxX + 20, boxY + 66, { size: 18, weight: 700, color: INK });
-    drawText(formatRs(paidPaise), boxX + boxWidth - 20, boxY + 66, { size: 18, weight: 600, color: INK, align: 'right' });
+    drawText('Amount Paid', boxX + 20, boxY + 68, { size: 16.5, weight: 500, color: SUBTLE });
+    drawText(formatRs(paidPaise), boxX + boxWidth - 20, boxY + 68, { size: 17.5, weight: 600, color: PAID_GREEN, align: 'right' });
 
-    drawText('Balance Due:', boxX + 20, boxY + 104, { size: 18, weight: 700, color: INK });
-    drawText(formatRs(balancePaise), boxX + boxWidth - 20, boxY + 104, {
-      size: 18,
+    // Divider before balance row
+    ctx.fillStyle = balancePaise > 0 ? DUE_BG : PAID_BG;
+    ctx.beginPath();
+    ctx.roundRect(boxX + 12, boxY + 96, boxWidth - 24, 44, 8);
+    ctx.fill();
+    drawText(balancePaise > 0 ? 'Balance Due' : 'Status: Paid', boxX + 24, boxY + 118, {
+      size: 16, weight: 700, color: balancePaise > 0 ? DUE_TEXT : PAID_GREEN,
+    });
+    drawText(balancePaise > 0 ? formatRs(balancePaise) : 'PAID IN FULL', boxX + boxWidth - 24, boxY + 118, {
+      size: balancePaise > 0 ? 18 : 13.5,
       weight: 700,
-      color: balancePaise > 0 ? RED : EMERALD,
+      color: balancePaise > 0 ? DUE_TEXT : PAID_GREEN,
       align: 'right',
+      family: balancePaise > 0 ? '"DM Sans", sans-serif' : '"Montserrat", "DM Sans", sans-serif',
+      letterSpacing: balancePaise > 0 ? '0px' : '1px',
     });
 
-    y = Math.max(boxY + boxHeight, y + 136) + 52;
+    y = boxY + boxHeight + 44;
 
     // 4. TERMS & CONDITIONS
     y = drawSectionHeader(meta.labels?.terms || 'TERMS & CONDITIONS', y);
     const terms = Array.isArray(meta.terms) && meta.terms.length ? meta.terms : DEFAULT_TERMS;
-    for (const term of terms) {
-      const tLines = wrapLines(term, contentWidth, 16.5, 400);
-      for (const line of tLines) {
-        drawText(line, margin, y, { size: 16.5, weight: 400, color: SUBTLE });
-        y += 24;
-      }
-      y += 6;
-    }
+    terms.forEach((term, idx) => {
+      const num = `${String(idx + 1).padStart(2, '0')}.`;
+      drawText(num, margin + 10, y, { size: 15, weight: 700, color: BRONZE });
+      const tLines = wrapLines(term, contentWidth - 52, 15.5, 400);
+      tLines.forEach((line, i) => {
+        drawText(line, margin + 46, y + i * 22, { size: 15.5, weight: 400, color: SUBTLE });
+      });
+      y += tLines.length * 22 + 8;
+    });
 
     // 5. Signatures
-    const sigY = Math.max(y + 52, pageHeight - 270);
-    drawText('Student Signature', margin, sigY, { size: 18, weight: 700, color: INK });
-    drawText('For VisionSpace', rightX, sigY, { size: 18, weight: 700, color: INK, align: 'right' });
+    const sigY = Math.max(y + 42, pageHeight - 252);
+    drawText('Student Signature', margin + 10, sigY, { size: 15, weight: 700, color: BRONZE, family: '"Montserrat", "DM Sans", sans-serif' });
+    drawText('For Vision Space', rightX - 10, sigY, { size: 15, weight: 700, color: BRONZE, align: 'right', family: '"Montserrat", "DM Sans", sans-serif' });
 
-    const lineY = sigY + 95;
+    const lineY = sigY + 84;
     ctx.strokeStyle = BORDER;
-    ctx.lineWidth = 1.5;
-    // Left signature line
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(margin, lineY);
+    ctx.moveTo(margin + 10, lineY);
     ctx.lineTo(margin + 270, lineY);
     ctx.stroke();
-    drawText(meta.studentName || 'Student', margin, lineY + 24, { size: 16, weight: 400, color: SUBTLE });
+    drawText(meta.studentName || 'Student', margin + 10, lineY + 22, { size: 15.5, weight: 500, color: SUBTLE });
 
-    // Right signature line
     ctx.beginPath();
     ctx.moveTo(rightX - 270, lineY);
-    ctx.lineTo(rightX, lineY);
+    ctx.lineTo(rightX - 10, lineY);
     ctx.stroke();
-    drawText('Authorized Signatory', rightX, lineY + 24, { size: 16, weight: 400, color: SUBTLE, align: 'right' });
+    drawText('Authorized Signatory', rightX - 10, lineY + 22, { size: 15.5, weight: 500, color: SUBTLE, align: 'right' });
   }
 
-  // Footer
-  const footerLineY = pageHeight - 78;
-  ctx.strokeStyle = LIGHT_BORDER;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(margin, footerLineY);
-  ctx.lineTo(margin + contentWidth, footerLineY);
-  ctx.stroke();
-  drawText(`Generated on: ${formatTimestamp(now)}`, margin, footerLineY + 28, { size: 15, weight: 400, color: MUTED });
-  drawText('Vision Space', rightX, footerLineY + 28, { size: 15, weight: 600, color: EMERALD, align: 'right' });
+  drawFooter(now);
 
   const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
   if (!image) throw new Error('PDF preview is unavailable.');
@@ -414,11 +573,7 @@ export async function createReceiptPdf(title, sections, meta = null) {
 }
 
 export async function createPaymentQrPdf({ studentName, phone, upiId, amountPaise, qrDataUrl, seat, shift, branchName }) {
-  await Promise.all([
-    document.fonts.load('700 28px "DM Sans"'),
-    document.fonts.load('600 20px "DM Sans"'),
-    document.fonts.load('400 18px "DM Sans"'),
-  ]);
+  await loadFonts();
   const [logo, qrImg] = await Promise.all([
     loadImage(visionSpaceLogo),
     loadImage(qrDataUrl),
@@ -430,83 +585,61 @@ export async function createPaymentQrPdf({ studentName, phone, upiId, amountPais
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('PDF preview is unavailable.');
 
-  function drawText(value, x, y, { size = 18, weight = 400, color = INK, align = 'left', maxWidth } = {}) {
-    ctx.font = `${weight} ${size}px "DM Sans", sans-serif`;
-    ctx.fillStyle = color;
-    ctx.textAlign = align;
-    ctx.fillText(String(value ?? ''), x, y, maxWidth);
-  }
+  const { drawText, drawBrandHeader, drawFooter } = createHelpers(ctx);
+  const now = new Date();
 
   ctx.textBaseline = 'middle';
   ctx.fillStyle = WHITE;
   ctx.fillRect(0, 0, pageWidth, pageHeight);
-  ctx.fillStyle = EMERALD;
-  ctx.fillRect(0, 0, pageWidth, 16);
 
-  const headerTop = 58;
-  const logoSize = 84;
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(margin, headerTop, logoSize, logoSize, 8);
-  ctx.clip();
-  if (logo) {
-    ctx.drawImage(logo, margin, headerTop, logoSize, logoSize);
-  } else {
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(margin, headerTop, logoSize, logoSize);
-    drawText('VS', margin + logoSize / 2, headerTop + logoSize / 2, { size: 32, weight: 700, color: '#e5b84b', align: 'center' });
-  }
-  ctx.restore();
+  ctx.strokeStyle = LIGHT_BORDER;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 20, pageWidth - 40, pageHeight - 40);
 
-  const brandX = margin + logoSize + 24;
-  drawText('VisionSpace', brandX, headerTop + 26, { size: 34, weight: 700, color: EMERALD });
-  drawText(branchName || 'Vision Space Reading Hall', brandX, headerTop + 62, { size: 18, weight: 400, color: SUBTLE });
-
-  const rightX = margin + contentWidth;
-  drawText('PAYMENT QR', rightX, headerTop + 26, { size: 26, weight: 700, color: '#b45309', align: 'right' });
-  drawText(formatDmy(new Date()), rightX, headerTop + 62, { size: 18, weight: 600, color: INK, align: 'right' });
-
-  // Divider
-  ctx.strokeStyle = EMERALD;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(margin, headerTop + logoSize + 36);
-  ctx.lineTo(rightX, headerTop + logoSize + 36);
-  ctx.stroke();
+  const headerBottom = drawBrandHeader({
+    logo,
+    badgeLabel: 'PAYMENT QR',
+    rightMetaTop: 'Generated on',
+    rightMetaBottom: formatDmy(now),
+    subtitle: branchName || 'Vision Space Reading Hall',
+    phone: '',
+  });
 
   // Student info
-  let y = headerTop + logoSize + 86;
-  drawText(studentName || 'Student', pageWidth / 2, y, { size: 30, weight: 700, color: INK, align: 'center' });
+  let y = headerBottom + 78;
+  drawText(studentName || 'Student', pageWidth / 2, y, { size: 32, weight: 700, color: CHARCOAL, align: 'center' });
   y += 38;
   const subParts = [phone, seat && `Seat ${seat}`, shift].filter(Boolean);
   if (subParts.length) {
-    drawText(subParts.join('  ·  '), pageWidth / 2, y, { size: 18, weight: 400, color: SUBTLE, align: 'center' });
-    y += 40;
+    drawText(subParts.join('  ·  '), pageWidth / 2, y, { size: 18, weight: 500, color: MUTED, align: 'center' });
+    y += 46;
   }
 
-  // Highlighted amount pill
+  // Highlighted amount pill in brand gold
   const amountText = amountPaise > 0 ? formatRs(amountPaise) : '—';
-  const boxW = 460;
+  const boxW = 470;
   const boxX = (pageWidth - boxW) / 2;
-  ctx.fillStyle = '#fef7e6';
-  ctx.strokeStyle = '#e5b84b';
+  ctx.fillStyle = GOLD_SOFT;
+  ctx.strokeStyle = GOLD;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(boxX, y, boxW, 100, 14);
+  ctx.roundRect(boxX, y, boxW, 108, 16);
   ctx.fill();
   ctx.stroke();
-  drawText('AMOUNT TO PAY', pageWidth / 2, y + 30, { size: 15, weight: 700, color: '#92400e', align: 'center' });
-  drawText(amountText, pageWidth / 2, y + 68, { size: 36, weight: 700, color: INK, align: 'center' });
-  y += 140;
+  drawText('AMOUNT TO PAY', pageWidth / 2, y + 32, {
+    size: 13.5, weight: 700, color: BRONZE, align: 'center', family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '2px',
+  });
+  drawText(amountText, pageWidth / 2, y + 72, { size: 38, weight: 700, color: CHARCOAL, align: 'center' });
+  y += 148;
 
-  // Crisp QR frame
+  // Crisp QR frame with charcoal border
   const frameSize = 470;
   const frameX = (pageWidth - frameSize) / 2;
   ctx.fillStyle = WHITE;
   ctx.strokeStyle = BORDER;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.roundRect(frameX, y, frameSize, frameSize, 18);
+  ctx.roundRect(frameX, y, frameSize, frameSize, 20);
   ctx.fill();
   ctx.stroke();
   if (qrImg) {
@@ -517,13 +650,18 @@ export async function createPaymentQrPdf({ studentName, phone, upiId, amountPais
   y += frameSize + 44;
 
   // UPI ID box
-  ctx.fillStyle = HEADER_BG;
+  ctx.fillStyle = CREAM;
+  ctx.strokeStyle = BORDER;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(boxX, y, boxW, 74, 12);
+  ctx.roundRect(boxX, y, boxW, 78, 12);
   ctx.fill();
-  drawText('UPI ID', pageWidth / 2, y + 22, { size: 14, weight: 700, color: MUTED, align: 'center' });
-  drawText(upiId || '—', pageWidth / 2, y + 50, { size: 22, weight: 700, color: INK, align: 'center', maxWidth: boxW - 30 });
-  y += 110;
+  ctx.stroke();
+  drawText('UPI ID', pageWidth / 2, y + 24, {
+    size: 12.5, weight: 700, color: BRONZE, align: 'center', family: '"Montserrat", "DM Sans", sans-serif', letterSpacing: '2px',
+  });
+  drawText(upiId || '—', pageWidth / 2, y + 52, { size: 22, weight: 700, color: CHARCOAL, align: 'center', maxWidth: boxW - 32 });
+  y += 116;
 
   // Instructions
   drawText('Scan this QR code with Google Pay, PhonePe, Paytm or any UPI app.', pageWidth / 2, y, {
@@ -534,16 +672,7 @@ export async function createPaymentQrPdf({ studentName, phone, upiId, amountPais
     size: 16, weight: 400, color: MUTED, align: 'center',
   });
 
-  // Footer
-  const footerLineY = pageHeight - 78;
-  ctx.strokeStyle = LIGHT_BORDER;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(margin, footerLineY);
-  ctx.lineTo(rightX, footerLineY);
-  ctx.stroke();
-  drawText(`Generated on: ${formatTimestamp(new Date())}`, margin, footerLineY + 28, { size: 15, weight: 400, color: MUTED });
-  drawText('Vision Space', rightX, footerLineY + 28, { size: 15, weight: 600, color: EMERALD, align: 'right' });
+  drawFooter(now);
 
   const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
   if (!image) throw new Error('PDF preview is unavailable.');

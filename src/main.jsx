@@ -51,10 +51,12 @@ if (!isPublic && !isRegistration && (location.pathname !== loginPath || location
 }
 
 async function authRequest(path, body) {
-  const response = await fetch('/api/auth/' + path, body === undefined ? undefined : {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  const headers = { 'X-Vision-Portal': role };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch('/api/auth/' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers,
+    ...(body !== undefined && { body: JSON.stringify(body) }),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'Authentication service is unavailable.');
@@ -276,6 +278,61 @@ function App() {
     </main>
   );
 }
+
+// Global popup behavior:
+// 1. Lock background page scrolling while any modal <dialog open> is visible.
+// 2. Close any dismissible modal <dialog> on outside/backdrop click (without breaking text selection drags or in-flight saves).
+function installGlobalDialogControls() {
+  const syncScrollLock = () => {
+    const hasOpenDialog = Boolean(document.querySelector('dialog[open]'));
+    document.documentElement.toggleAttribute('data-dialog-open', hasOpenDialog);
+    document.body?.classList.toggle('vs-dialog-open', hasOpenDialog);
+  };
+
+  let backdropDownDialog = null;
+  const isOutsideRect = (event, rect) => (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  );
+
+  const canBackdropClose = (dialog) => {
+    if (!dialog || !dialog.open) return false;
+    if (dialog.getAttribute('role') === 'alertdialog') return false;
+    const closeBtn = dialog.querySelector('.dialog-close, button[aria-label^="Close" i]');
+    if (!closeBtn || closeBtn.disabled) return false;
+    return true;
+  };
+
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLDialogElement && canBackdropClose(target) && isOutsideRect(event, target.getBoundingClientRect())) {
+      backdropDownDialog = target;
+    } else {
+      backdropDownDialog = null;
+    }
+  }, true);
+
+  document.addEventListener('click', (event) => {
+    const dialog = backdropDownDialog;
+    backdropDownDialog = null;
+    if (!dialog || event.target !== dialog || !canBackdropClose(dialog)) return;
+    if (!isOutsideRect(event, dialog.getBoundingClientRect())) return;
+    const cancelEvent = new Event('cancel', { cancelable: true });
+    if (dialog.dispatchEvent(cancelEvent)) {
+      dialog.close();
+    }
+  }, true);
+
+  const observer = new MutationObserver(syncScrollLock);
+  observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+  document.addEventListener('close', () => requestAnimationFrame(syncScrollLock), true);
+  document.addEventListener('cancel', () => requestAnimationFrame(syncScrollLock), true);
+  syncScrollLock();
+}
+
+installGlobalDialogControls();
 
 const Entry = isRegistration ? PublicStudentRegistration : isPublic ? PublicLibrary : App;
 createRoot(document.getElementById('root')).render(<Entry />);

@@ -130,6 +130,7 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
         <header><span className="branch-monogram" aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</span><h2>{name}</h2></header>
         <dl>
           <div><dt>Address</dt><dd>{entry.address || '—'}</dd></div>
+          <div><dt>Google Maps</dt><dd>{entry.mapsUrl ? <a href={entry.mapsUrl} target="_blank" rel="noopener noreferrer">Open map ↗</a> : '—'}</dd></div>
           <div><dt>Contact person</dt><dd>{entry.contactPerson || '—'}</dd></div>
           <div><dt>Mobile</dt><dd>{entry.phone ? <a href={'tel:+91' + entry.phone}>{entry.phone}</a> : '—'}</dd></div>
           <div><dt>Management</dt><dd>{assignedStaff.length ? <ul className="branch-staff-list">{assignedStaff.map((email) => {
@@ -154,6 +155,7 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
         {deleting ? <p>Delete <strong>{action.entry.name}</strong> from your branch admins?</p> : <>
         <label>Branch admin name<input name="name" defaultValue={action.entry.name} autoFocus required maxLength={80} placeholder="e.g. Satellite" /></label>
         <label>Address (optional)<textarea name="address" defaultValue={action.entry.address} rows={2} maxLength={300} placeholder="Street, area and city" /></label>
+        <label>Google Maps link (optional)<input name="mapsUrl" type="url" defaultValue={action.entry.mapsUrl ?? ''} maxLength={500} placeholder="https://maps.app.goo.gl/..." /></label>
         <div className="branch-contact-fields">
           <label>Contact person (optional)<input name="contactPerson" defaultValue={action.entry.contactPerson} maxLength={80} /></label>
           <PhoneField label="Mobile (optional)" name="phone" defaultValue={action.entry.phone} />

@@ -1,0 +1,358 @@
+.master-db {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.master-db-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.master-db-export {
+  white-space: nowrap;
+}
+
+.master-db-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+  gap: 0.75rem;
+}
+
+.master-db-kpis .portal-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.9rem 1rem;
+}
+
+.master-db-kpis span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--vs-muted);
+}
+
+.master-db-kpis strong {
+  font: 400 1.6rem/1.08 var(--vs-display);
+  color: var(--vs-charcoal);
+}
+
+.master-db-kpis small {
+  font-size: 0.75rem;
+  color: var(--vs-muted);
+}
+
+.master-db-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.master-db-tabs button {
+  padding: 0.48rem 0.95rem;
+  border: 1px solid var(--vs-line);
+  border-radius: 999px;
+  background: var(--vs-white);
+  color: var(--vs-charcoal);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.master-db-tabs button[aria-selected="true"] {
+  border-color: var(--vs-charcoal);
+  background: var(--vs-charcoal);
+  color: var(--vs-white);
+}
+
+.master-db-sheet-card {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.master-db-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.master-db-subhead h2 {
+  margin: 0;
+  font: 400 1.35rem/1.1 var(--vs-display);
+}
+
+.master-db-subhead small {
+  color: var(--vs-muted);
+  font-weight: 600;
+}
+
+.master-db-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.master-db-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 15rem;
+  min-width: 12rem;
+}
+
+.master-db-search .portal-action-icon {
+  position: absolute;
+  left: 0.65rem;
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--vs-muted);
+  pointer-events: none;
+}
+
+.master-db-search input {
+  width: 100%;
+  min-height: 2.35rem;
+  padding: 0.4rem 0.7rem 0.4rem 2.1rem;
+  border: 1px solid var(--vs-line);
+  border-radius: 0.55rem;
+  background: var(--vs-white);
+  font-size: 0.85rem;
+}
+
+.master-db-toolbar select,
+.master-db-toolbar input[type="date"],
+.master-db-toolbar input[type="month"] {
+  min-height: 2.35rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--vs-line);
+  border-radius: 0.55rem;
+  background: var(--vs-white);
+  font-size: 0.84rem;
+}
+
+.master-db-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--vs-muted);
+}
+
+.master-db-clear {
+  min-height: 2.35rem;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.82rem;
+}
+
+.master-db-scroll {
+  width: 100%;
+  max-height: 68vh;
+  overflow: auto;
+  border: 1px solid #d9d5cc;
+  border-radius: 0.6rem;
+  background: #fff;
+}
+
+.master-db-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+.master-db-table th,
+.master-db-table td {
+  padding: 0.48rem 0.65rem;
+  border-right: 1px solid #ebe7de;
+  border-bottom: 1px solid #ebe7de;
+  white-space: nowrap;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.master-db-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f3f1eb;
+  color: #2f2a22;
+  font-weight: 700;
+  border-bottom: 1px solid #cfcac0;
+}
+
+.master-db-table thead th button {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  white-space: nowrap;
+}
+
+.master-db-table thead th button:hover {
+  color: #765018;
+}
+
+.master-db-table tbody td {
+  background: #fff;
+}
+
+.master-db-table tbody tr:nth-child(even) td {
+  background: #faf9f5;
+}
+
+.master-db-table tbody tr:hover td {
+  background: #fbf3e2;
+}
+
+.master-db-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: #f1efe9;
+  font-weight: 700;
+  border-top: 2px solid #cfcac0;
+  border-bottom: 0;
+}
+
+.master-db-table .col-num {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 2.6rem;
+  min-width: 2.6rem;
+  max-width: 2.6rem;
+  text-align: center;
+  color: var(--vs-muted);
+}
+
+.master-db-table .is-num {
+  text-align: right;
+}
+
+.master-db-table .is-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.master-db-table .is-pos {
+  color: #166534;
+  font-weight: 700;
+}
+
+.master-db-table .is-neg {
+  color: #991b1b;
+  font-weight: 600;
+}
+
+.master-db-table .col-notes {
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.master-db-table .sticky-seat {
+  position: sticky;
+  left: 2.6rem;
+  z-index: 1;
+  min-width: 4.5rem;
+  max-width: 4.5rem;
+  font-weight: 700;
+}
+
+.master-db-table .sticky-name {
+  position: sticky;
+  left: 7.1rem;
+  z-index: 1;
+  min-width: 12.5rem;
+  border-right: 2px solid #d9d5cc;
+}
+
+.master-db-table thead th.col-num,
+.master-db-table thead th.sticky-seat,
+.master-db-table thead th.sticky-name,
+.master-db-table tfoot td.col-num,
+.master-db-table tfoot td.sticky-seat,
+.master-db-table tfoot td.sticky-name {
+  z-index: 3;
+}
+
+.master-db-link {
+  all: unset;
+  cursor: pointer;
+  color: var(--vs-charcoal);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: #d4cbb9;
+  text-underline-offset: 2px;
+}
+
+.master-db-link:hover {
+  color: #765018;
+  text-decoration-color: #765018;
+}
+
+.master-db-tag {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  background: #fde6ef;
+  color: #9d174d;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.master-db-raw {
+  color: #9a3412;
+  font-weight: 600;
+}
+
+.master-db-pill {
+  display: inline-block;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #eceae4;
+  color: #44403c;
+}
+
+.master-db-pill.is-active,
+.master-db-pill.is-paid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.master-db-pill.is-pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.master-db-pill.is-past {
+  background: #f1f0ec;
+  color: #57534e;
+}
+
+.master-db-empty {
+  text-align: center !important;
+  padding: 2rem !important;
+  color: var(--vs-muted);
+}
+
+.master-db-finance-grid {
+  display: grid;
+  gap: 1rem;
+}

@@ -14,7 +14,7 @@ const sameText = (left, right) => left.toLowerCase() === right.toLowerCase();
 const weekdayFormat = new Intl.DateTimeFormat('en-IN', { weekday: 'short', timeZone: 'UTC' });
 const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'full', timeZone: 'UTC' });
 const shortDateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'UTC' });
-const numberedSeatLabel = /^([a-z])-?([1-9]\d{0,2})$/i;
+const numberedSeatLabel = /^([a-z])-?(0*[1-9]\d{0,2})$/i;
 const shiftLabels = {
   [fullDay]: 'Full Day Shift',
   Morning: 'Morning Shift',
@@ -199,7 +199,8 @@ const seatTypes = [
 ];
 
 export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, onStudentSelect, branch, onBranchChange,
-  registeredBranches = [], shiftDefaults = [], QrLink, canSeatQr = false,
+  registeredBranches = [], shiftDefaults = [], QrLink,
+  canAddSeat = false, canEditSeat = false, canRemoveSeat = false, canAssignSeat = false, canAddStudent = false, canSeatQr = false,
   registrationSettings, RegistrationFormBody, collectRegistrationPayload }) {
   const [data, setData] = useState(null);
   const [filters, setFilters] = useState({ floorBranch: '', floor: '', date: '', shift: allShifts });
@@ -380,6 +381,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
   }
 
   function openSeatSetup() {
+    if (!canAddSeat) return;
     setFailure('');
     setSetup({
       branch: activeBranch, floor, row: null, column: 1,
@@ -454,6 +456,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
   }
 
   function openSeatDeletion(seat) {
+    if (!canRemoveSeat) return;
     setFailure('');
     setMessage('');
     setDeletion({ ids: new Set(seat ? [seat._id] : []), batchId: seat?.batchId });
@@ -562,7 +565,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
             </span>
           </div>
           <div className="booking-occupant-actions">
-            {reserved ? <>
+            {reserved ? canAssignSeat && <>
               <button type="button" className="portal-primary" disabled={working}
                 onClick={() => save(() => request('owner/bookings/' + _id + '/assign', {
                   ...assignment, state: 'booked', version: updatedAt,
@@ -610,7 +613,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
           <h2>Pick a <em>seat</em></h2>
           {!!branchSeats.length && <p className="portal-muted">{activeBranch} · {shift === allShifts ? 'All shifts' : shiftLabels[shift] ?? shift}</p>}
         </div>
-        {data && (activeBranch ? branchSeats.length > 0 : branches.length > 0) && (
+        {canAddSeat && data && (activeBranch ? branchSeats.length > 0 : branches.length > 0) && (
           <div className="booking-map-actions">
             <button className="portal-primary booking-add-seat" type="button"
               onClick={() => openSeatSetup()} aria-haspopup="dialog">
@@ -628,10 +631,10 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
             <ActionIcon name="seat" />
           </span>
           <h3>No seats configured</h3>
-          <p>Add your first seat to start assigning seats to students.</p>
-          <button type="button" className="portal-primary booking-add-seat" onClick={() => openSeatSetup()} aria-haspopup="dialog">
+          <p>{canAddSeat ? 'Add your first seat to start assigning seats to students.' : 'No seats have been added for this branch yet.'}</p>
+          {canAddSeat && <button type="button" className="portal-primary booking-add-seat" onClick={() => openSeatSetup()} aria-haspopup="dialog">
             <ActionIcon name="add" />Add first seat
-          </button>
+          </button>}
         </div>
       )}
       {data && !activeBranch && branches.length > 0 && <ul className="booking-branch-cards">
@@ -723,15 +726,9 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
                     <small>{sectionFree} of {section.seats.length} free</small>
                   </header>
                   <div className="booking-seat-section-body">
-                    {section.rows.length > 0 && <div className="booking-seat-section-rows" style={{ '--section-columns': section.columns }}>
-                      {section.rows.map((row) => <div key={row[0].row} className="booking-seat-section-row" role="group"
-                        aria-label={`${section.label} row ${row[0].rowNumber}`}>
-                        {row.map((seat) => renderSeat(seat, true))}
-                      </div>)}
-                    </div>}
-                    {section.other.length > 0 && <div className="booking-seat-section-grid">
-                      {section.other.map((seat) => renderSeat(seat, false))}
-                    </div>}
+                    <div className="booking-seat-section-grid">
+                      {section.seats.map((seat) => renderSeat(seat, false))}
+                    </div>
                   </div>
                 </section>;
               })}
@@ -814,7 +811,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
                       </div>
                       <div className="booking-shift-controls">
                         <span className="booking-shift-row-status" data-status={statusKey}>{statusText}</span>
-                        {statusKey === 'free' && <button type="button" className="booking-shift-add-btn" disabled={working}
+                        {statusKey === 'free' && canAssignSeat && <button type="button" className="booking-shift-add-btn" disabled={working}
                           onClick={() => { setAssigningShift(value); setStudentId(''); }}>
                           <ActionIcon name="add" />Add student
                         </button>}
@@ -876,17 +873,19 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
                     </button>
                   </div>
                 </form>
-              ) : occupants.length > 0 ? renderOccupants(occupants) : !unassignedStudents.length ? (
+              ) : occupants.length > 0 ? renderOccupants(occupants) : !canAssignSeat ? (
+                <p className="portal-muted">You do not have permission to assign seats.</p>
+              ) : !unassignedStudents.length ? (
                 <div className="booking-seat-empty-students">
                   <p className="portal-muted">
                     {!data.students.length
                       ? 'No students registered yet.'
                       : `No unassigned students available for ${activeBranch || 'this branch admin'}.`}
                   </p>
-                  <button type="button" className="booking-shift-add-btn" disabled={working}
+                  {canAddStudent && <button type="button" className="booking-shift-add-btn" disabled={working}
                     onClick={() => { setFailure(''); setAddingStudent(true); }}>
                     + Add new student
-                  </button>
+                  </button>}
                 </div>
               ) : (
                 <form className="portal-form portal-admin-form booking-seat-popup-form" onSubmit={assign}>
@@ -913,7 +912,7 @@ export function SeatBooking({ request, onStudentChange, onSeatsChange, hidden, o
                             description: record.email || record.phone || 'Available',
                           }))}
                           onChange={setStudentId} />
-                        {!student && (
+                        {!student && canAddStudent && (
                           <button type="button" className="portal-secondary booking-new-student-btn" disabled={working}
                             onClick={() => { setFailure(''); setAddingStudent(true); }}>
                             <ActionIcon name="add" />New student

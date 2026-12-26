@@ -3,22 +3,28 @@ import { PhoneField } from './phone-field.jsx';
 import { ActionIcon } from './action-icon.jsx';
 import { DialogClose } from './dialog-close.jsx';
 import { whatsappLink } from './whatsapp.jsx';
+import brandLogo from './vision-space-logo.png';
 
-const slots = [['hero', 'Main photo'], ['second', 'Gallery photo 2'], ['third', 'Gallery photo 3']];
 const websiteParts = [
-  ['banner', '1. Top Banner'],
+  ['banner', '1. Top Banner & Cards'],
   ['about', '2. About & Facilities'],
   ['shifts', '3. Shifts & Fees'],
   ['steps', '4. How It Works'],
-  ['contact', '5. Contact & Map'],
-  ['photos', '6. Photos'],
+  ['contact', '5. Enquiry, Contact & Footer'],
 ];
 const defaultCopy = {
   heroTagline: 'Vision Space Reading Hall',
   heroTitle: 'A calm space built for deep focus.',
   heroSubtitle: 'Dedicated reading desks, flexible daily shifts, and a clean digital portal for your assigned seat, membership, and payment receipts.',
+  heroLogoCaption: '',
+  memberCardEyebrow: 'For members',
+  memberCardTitle: 'Student portal',
+  memberCardDescription: 'Check your assigned seat, membership dates, and download fee receipts anytime.',
+  memberCardCta: 'Open student login',
   aboutHeading: 'Designed for consistent daily study.',
   about: 'Vision Space is a reading hall for independent study, exam preparation and building a consistent study routine. Enquire about seating, shifts and membership at your preferred branch admin.',
+  enquiryHeading: 'Reserve or ask about a seat.',
+  enquirySubtitle: 'Share your preferred shift or write your own timing. Our library team will reach out with availability.',
   footerTagline: 'Self-study reading hall with assigned seating and flexible daily shifts.',
   facilityItems: [
     { title: 'Quiet reading space', description: 'A calm shared hall built for independent study and exam preparation.' },
@@ -41,7 +47,20 @@ function updateRow(list, setList, index, key, value) {
 
 export function PublicLibrarySettings({ request, encodePhoto }) {
   const [site, setSite] = useState(null);
-  const [activePart, setActivePart] = useState('banner');
+  const [activePart, setActivePart] = useState(() => {
+    const [section, subview, part] = location.hash.slice(1).split('/');
+    const validIds = websiteParts.map(([id]) => id);
+    if (section === 'settings' && subview === 'website' && validIds.includes(part)) return part;
+    const saved = sessionStorage.getItem('vs_website_part');
+    return validIds.includes(saved) ? saved : 'banner';
+  });
+  const selectPart = (id) => {
+    setActivePart(id);
+    sessionStorage.setItem('vs_website_part', id);
+    history.replaceState(null, '', `#settings/website/${id}`);
+    setFailure('');
+    setNotice('');
+  };
   const [publicShifts, setPublicShifts] = useState([]);
   const [facilityItems, setFacilityItems] = useState([]);
   const [steps, setSteps] = useState([]);
@@ -57,10 +76,17 @@ export function PublicLibrarySettings({ request, encodePhoto }) {
       heroTagline: value.heroTagline ?? defaultCopy.heroTagline,
       heroTitle: value.heroTitle ?? defaultCopy.heroTitle,
       heroSubtitle: value.heroSubtitle ?? defaultCopy.heroSubtitle,
+      heroLogoCaption: value.heroLogoCaption ?? defaultCopy.heroLogoCaption,
+      memberCardEyebrow: value.memberCardEyebrow ?? defaultCopy.memberCardEyebrow,
+      memberCardTitle: value.memberCardTitle ?? defaultCopy.memberCardTitle,
+      memberCardDescription: value.memberCardDescription ?? defaultCopy.memberCardDescription,
+      memberCardCta: value.memberCardCta ?? defaultCopy.memberCardCta,
       aboutHeading: value.aboutHeading ?? defaultCopy.aboutHeading,
       about: value.about ?? defaultCopy.about,
+      enquiryHeading: value.enquiryHeading ?? defaultCopy.enquiryHeading,
+      enquirySubtitle: value.enquirySubtitle ?? defaultCopy.enquirySubtitle,
       footerTagline: value.footerTagline ?? defaultCopy.footerTagline,
-      outdatedBackend: !Object.prototype.hasOwnProperty.call(value, 'heroTagline'),
+      outdatedBackend: !Object.prototype.hasOwnProperty.call(value, 'heroLogoCaption'),
     };
     setSite(normalized);
     setPublicShifts(value.publicShifts ?? []);
@@ -94,7 +120,17 @@ export function PublicLibrarySettings({ request, encodePhoto }) {
   function resetSection(part) {
     if (!site) return;
     if (part === 'banner') {
-      setSite({ ...site, heroTagline: defaultCopy.heroTagline, heroTitle: defaultCopy.heroTitle, heroSubtitle: defaultCopy.heroSubtitle });
+      setSite({
+        ...site,
+        heroTagline: defaultCopy.heroTagline,
+        heroTitle: defaultCopy.heroTitle,
+        heroSubtitle: defaultCopy.heroSubtitle,
+        heroLogoCaption: defaultCopy.heroLogoCaption,
+        memberCardEyebrow: defaultCopy.memberCardEyebrow,
+        memberCardTitle: defaultCopy.memberCardTitle,
+        memberCardDescription: defaultCopy.memberCardDescription,
+        memberCardCta: defaultCopy.memberCardCta,
+      });
       setFormKey((k) => k + 1);
     } else if (part === 'about') {
       setSite({ ...site, aboutHeading: defaultCopy.aboutHeading, about: defaultCopy.about });
@@ -129,35 +165,105 @@ export function PublicLibrarySettings({ request, encodePhoto }) {
         {websiteParts.map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={activePart === id}
             className={activePart === id ? 'owner-site-part-tab is-active' : 'owner-site-part-tab'}
-            onClick={() => { setActivePart(id); setFailure(''); setNotice(''); }}>
+            onClick={() => selectPart(id)}>
             {label}
           </button>
         ))}
       </div>
 
-      <form key={`banner-${formKey}`} hidden={activePart !== 'banner'} className="portal-form owner-site-part-panel" onSubmit={(event) => {
-        event.preventDefault();
-        const values = Object.fromEntries(new FormData(event.currentTarget));
-        save('banner', () => request('owner/public-library', values), 'Top banner saved.');
-      }}>
-        <div className="owner-site-part-head">
-          <h3>Top Banner</h3>
-          <p className="portal-muted">First text visitors see at the top of the landing page. Clear any field to hide it.</p>
-        </div>
-        <label>Small badge above heading
-          <input name="heroTagline" maxLength={80} defaultValue={site.heroTagline} placeholder="e.g. Vision Space Reading Hall (or blank to hide)" />
-        </label>
-        <label>Main big heading
-          <input name="heroTitle" maxLength={140} defaultValue={site.heroTitle} placeholder="e.g. A calm space built for deep focus. (or blank to hide)" />
-        </label>
-        <label>Short subtitle below heading
-          <textarea name="heroSubtitle" rows={3} maxLength={300} defaultValue={site.heroSubtitle} placeholder="Describe your reading hall in 1–2 lines" />
-        </label>
-        <div className="owner-site-actions">
-          <button className="portal-primary" disabled={!!busy}>{busy === 'banner' ? 'Saving…' : 'Save Top Banner'}</button>
-          <button type="button" className="portal-secondary" disabled={!!busy} onClick={() => resetSection('banner')}>Reset default text</button>
-        </div>
-      </form>
+      <div hidden={activePart !== 'banner'} className="owner-site-part-panel">
+        <form key={`banner-${formKey}`} className="portal-form" onSubmit={(event) => {
+          event.preventDefault();
+          const values = Object.fromEntries(new FormData(event.currentTarget));
+          save('banner', () => request('owner/public-library', values), 'Top banner & cards saved.');
+        }}>
+          <div className="owner-site-part-head">
+            <h3>1. Top Banner &amp; Hero Cards</h3>
+            <p className="portal-muted">Matches the top section of your landing page. Clear any field to hide it. (The “Schedules” card auto-updates from tab 3.)</p>
+          </div>
+          <label>Small badge above heading
+            <input name="heroTagline" maxLength={80} defaultValue={site.heroTagline} placeholder="e.g. Vision Space Reading Hall (or blank to hide)" />
+          </label>
+          <label>Main big heading
+            <input name="heroTitle" maxLength={140} defaultValue={site.heroTitle} placeholder="e.g. A calm space built for deep focus. (or blank to hide)" />
+          </label>
+          <label>Short subtitle below heading
+            <textarea name="heroSubtitle" rows={2} maxLength={300} defaultValue={site.heroSubtitle} placeholder="Describe your reading hall in 1–2 lines" />
+          </label>
+          <div className="owner-site-list-box">
+            <div className="owner-site-list-top">
+              <strong>Logo Card Badge</strong>
+              <small className="portal-muted">Small pill text at the bottom-left of the hero image / VS logo card.</small>
+            </div>
+            <label>Badge text
+              <input name="heroLogoCaption" maxLength={100} defaultValue={site.heroLogoCaption} placeholder="e.g. Vision Space Reading Hall (or blank to hide)" />
+            </label>
+          </div>
+          <div className="owner-site-list-box">
+            <div className="owner-site-list-top">
+              <strong>Student Portal Card</strong>
+              <small className="portal-muted">Bottom-right card beside the logo card on the landing page.</small>
+            </div>
+            <div className="owner-site-grid">
+              <label>Small label above title
+                <input name="memberCardEyebrow" maxLength={60} defaultValue={site.memberCardEyebrow} placeholder="e.g. For members" />
+              </label>
+              <label>Card title
+                <input name="memberCardTitle" maxLength={80} defaultValue={site.memberCardTitle} placeholder="e.g. Student portal" />
+              </label>
+              <label>Card description
+                <textarea name="memberCardDescription" rows={2} maxLength={220} defaultValue={site.memberCardDescription} placeholder="Check your assigned seat, membership dates…" />
+              </label>
+              <label>Link label
+                <input name="memberCardCta" maxLength={60} defaultValue={site.memberCardCta} placeholder="e.g. Open student login" />
+              </label>
+            </div>
+          </div>
+          <div className="owner-site-actions">
+            <button className="portal-primary" disabled={!!busy}>{busy === 'banner' ? 'Saving…' : 'Save Top Banner & Cards'}</button>
+            <button type="button" className="portal-secondary" disabled={!!busy} onClick={() => resetSection('banner')}>Reset default text</button>
+          </div>
+        </form>
+
+        {(() => {
+          const heroCard = site.photos?.find((item) => item.slot === 'hero-card');
+          return (
+            <form key={`hero-card-${heroCard?.src ?? 'default'}`} className="portal-form owner-site-list-box owner-hero-card-uploader" onSubmit={(event) => {
+              event.preventDefault();
+              const values = new FormData(event.currentTarget);
+              const file = values.get('photo');
+              if (!file?.size) return;
+              save('hero-card', async () => request('owner/public-library/photos/hero-card', {
+                alt: String(values.get('alt') || 'Vision Space').trim(),
+                photo: await encodePhoto(file, 1440),
+              }), 'Hero card image updated.');
+            }}>
+              <div className="owner-site-list-top">
+                <strong>Hero Card Image (VS Logo Card)</strong>
+                <small className="portal-muted">Upload a JPG or PNG to update the hero square card on the landing page.</small>
+              </div>
+              <div className="owner-hero-card-preview-row">
+                <div className={heroCard ? 'owner-hero-card-preview owner-hero-card-preview--square' : 'owner-hero-card-preview owner-hero-card-preview--logo'}>
+                  <img src={heroCard ? heroCard.src : brandLogo} alt={heroCard ? heroCard.alt : 'Vision Space'} />
+                </div>
+                <div className="owner-hero-card-fields">
+                  <label>Upload custom JPG or PNG
+                    <input name="photo" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required />
+                  </label>
+                  <label>Image description (alt text)
+                    <input name="alt" maxLength={140} defaultValue={heroCard?.alt ?? 'Vision Space'} placeholder="Vision Space" />
+                  </label>
+                  <div className="owner-site-actions">
+                    <button className="portal-primary" disabled={!!busy}>{busy === 'hero-card' ? 'Uploading…' : (heroCard ? 'Replace Image' : 'Upload Image')}</button>
+                  </div>
+                  {failure && <p className="portal-alert" role="alert" style={{ margin: 0 }}>{failure}</p>}
+                  {notice && <p className="portal-message" role="status" style={{ margin: 0 }}>{notice}</p>}
+                </div>
+              </div>
+            </form>
+          );
+        })()}
+      </div>
 
       <form key={`about-${formKey}`} hidden={activePart !== 'about'} className="portal-form owner-site-part-panel" onSubmit={(event) => {
         event.preventDefault();
@@ -295,16 +401,30 @@ export function PublicLibrarySettings({ request, encodePhoto }) {
       <form key={`contact-${formKey}`} hidden={activePart !== 'contact'} className="portal-form owner-site-part-panel" onSubmit={(event) => {
         event.preventDefault();
         const values = Object.fromEntries(new FormData(event.currentTarget));
-        save('contact', () => request('owner/public-library', values), 'Contact, Map & Footer saved.');
+        save('contact', () => request('owner/public-library', values), 'Enquiry, Contact & Footer saved.');
       }}>
         <div className="owner-site-part-head">
-          <h3>Contact, Map &amp; Footer</h3>
-          <p className="portal-muted">Phone buttons, WhatsApp button, reading hall address, Google Maps embed, and footer text.</p>
+          <h3>5. Enquiry, Contact &amp; Footer</h3>
+          <p className="portal-muted">Bottom section of the landing page: enquiry form intro, contact buttons, fallback address, Google Maps embed, and footer tagline.</p>
+        </div>
+        <div className="owner-site-list-box">
+          <div className="owner-site-list-top">
+            <strong>Enquiry Form Heading</strong>
+            <small className="portal-muted">Left card above the enquiry form fields.</small>
+          </div>
+          <div className="owner-site-grid">
+            <label>Heading
+              <input name="enquiryHeading" maxLength={120} defaultValue={site.enquiryHeading} placeholder="e.g. Reserve or ask about a seat." />
+            </label>
+            <label>Description
+              <textarea name="enquirySubtitle" rows={2} maxLength={240} defaultValue={site.enquirySubtitle} placeholder="Share your preferred shift or write your own timing." />
+            </label>
+          </div>
         </div>
         <div className="owner-site-grid">
           <PhoneField label="Public call number" name="callPhone" defaultValue={site.callPhone} mobile={false} />
           <PhoneField label="Public WhatsApp number" name="whatsappPhone" defaultValue={site.whatsappPhone} />
-          <label>Public address
+          <label>Public address (fallback when branch has no address)
             <textarea name="address" rows={2} maxLength={250} defaultValue={site.address} placeholder="Full street / building address" />
           </label>
           <label>Google Maps embed URL
@@ -317,46 +437,9 @@ export function PublicLibrarySettings({ request, encodePhoto }) {
           <textarea name="footerTagline" rows={2} maxLength={180} defaultValue={site.footerTagline} placeholder="Short line shown under logo in website footer" />
         </label>
         <div className="owner-site-actions">
-          <button className="portal-primary" disabled={!!busy}>{busy === 'contact' ? 'Saving…' : 'Save Contact & Footer'}</button>
+          <button className="portal-primary" disabled={!!busy}>{busy === 'contact' ? 'Saving…' : 'Save Enquiry, Contact & Footer'}</button>
         </div>
       </form>
-
-      <div hidden={activePart !== 'photos'} className="owner-site-part-panel">
-        <div className="owner-site-part-head">
-          <h3>Reading hall photos</h3>
-          <p className="portal-muted">Each photo saves or deletes individually. You can update a photo description without re-uploading the file.</p>
-        </div>
-        <div className="owner-site-grid">
-          {slots.map(([slot, label]) => {
-            const current = site.photos.find((item) => item.slot === slot);
-            const endpoint = 'owner/public-library/photos/' + slot;
-            return <form key={current?.src ?? slot} className="portal-form owner-site-photo" onSubmit={(event) => {
-              event.preventDefault();
-              const values = new FormData(event.currentTarget);
-              const file = values.get('photo');
-              save(slot, async () => request(endpoint, {
-                alt: values.get('alt'),
-                ...(file?.size ? { photo: await encodePhoto(file, 1440) } : {}),
-              }), `${label} saved.`);
-            }}>
-              <h4>{label}</h4>
-              {current && <img src={current.src} alt={current.alt} />}
-              <label>Photo description<input name="alt" defaultValue={current?.alt ?? ''} maxLength={140} required /></label>
-              <label>{current ? 'Replace JPG or PNG (optional)' : 'Upload JPG or PNG'}
-                <input name="photo" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required={!current} />
-              </label>
-              <div className="owner-site-actions">
-                <button className="portal-primary" disabled={!!busy}>{busy === slot ? 'Saving…' : `Save ${label}`}</button>
-                {current && <button type="button" className="portal-secondary ui-danger portal-icon-button" disabled={!!busy}
-                  title={`Remove ${label}`} aria-label={`Remove ${label}`}
-                  onClick={() => save(slot, () => request(endpoint, { remove: true }), `${label} removed.`)}>
-                  <ActionIcon name="delete" />
-                </button>}
-              </div>
-            </form>;
-          })}
-        </div>
-      </div>
     </>}
   </section>;
 }

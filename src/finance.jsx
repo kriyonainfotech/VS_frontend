@@ -112,10 +112,10 @@ function ExpenseDialog({ dialog, expense, data, today, initialBranch, request, o
   }
 
   return <form className="portal-form finance-expense-form" onSubmit={save}>
-    <div className="portal-section-heading">
+    <header className="dialog-heading">
       <h2 id="expense-dialog-title">{removing ? 'Remove expense?' : expense ? 'Edit expense' : 'Add expense'}</h2>
       <DialogClose disabled={busy} onClick={() => dialog.current.close()} />
-    </div>
+    </header>
     {failure && <p className="portal-alert" role="alert">{failure}</p>}
     {removing ? <p>Remove {expense.title} ({(expense.amountPaise / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}) from the ledger and profit totals?</p> : <>
       <div className="finance-form-grid">
@@ -158,7 +158,7 @@ function PaymentVoidDialog({ dialog, payment, request, amountLabel, formatDate, 
     setFailure('');
     try {
       const { studentId, _id, date, amountPaise } = payment;
-      const result = await request(`owner/students/${studentId}/payments/${_id}/void`, { date, amountPaise });
+      const result = await request(`owner/students/${studentId}/payments/${_id}/hide-finance`, { date, amountPaise });
       dialog.current.close();
       onVoided(result);
     } catch (error) {
@@ -170,16 +170,16 @@ function PaymentVoidDialog({ dialog, payment, request, amountLabel, formatDate, 
 
   return <form className="portal-form" onSubmit={confirm}
     onKeyDown={(event) => { if (busy && event.key === 'Escape') event.preventDefault(); }}>
-    <div className="portal-section-heading">
-      <h2 id="payment-void-title">Void payment?</h2>
+    <header className="dialog-heading">
+      <h2 id="payment-void-title">Remove from Finance?</h2>
       <DialogClose disabled={busy} onClick={() => dialog.current.close()} />
-    </div>
+    </header>
     {failure && <p className="portal-alert" role="alert">{failure}</p>}
     <p>{payment.title} · {amountLabel(payment.amountPaise)} · {payment.method} · {formatDate(payment.date)}</p>
-    <p>Use this for a payment recorded by mistake. Voiding the entry updates the membership balance and Finance report. Any money received must be returned separately.</p>
+    <p>This hides the entry from Collection entries, Finance totals, and account balances. The student’s payment status and receipt stay Paid.</p>
     <div className="finance-actions">
       <button type="button" className="portal-secondary" disabled={busy} onClick={() => dialog.current.close()}>Cancel</button>
-      <button className="portal-primary ui-danger" disabled={busy}><ActionIcon name="delete" />{busy ? 'Voiding…' : 'Void payment'}</button>
+      <button className="portal-primary ui-danger" disabled={busy}><ActionIcon name="delete" />{busy ? 'Removing…' : 'Remove from Finance'}</button>
     </div>
   </form>;
 }
@@ -232,7 +232,7 @@ function TransactionLedger({ entries, mode = 'collection', amountLabel, formatDa
             title={'Delete expense ' + entry.title} aria-label={'Delete expense ' + entry.title}
             onClick={() => onEdit(entry, true)}><ActionIcon name="delete" /></button>}
           {entry.canVoid && <button type="button" className="portal-secondary portal-icon-button ui-danger"
-            title="Void payment" aria-label={'Void payment for ' + entry.title} onClick={() => onEdit(entry)}><ActionIcon name="delete" /></button>}
+            title="Remove from Finance" aria-label={'Remove from Finance for ' + entry.title} onClick={() => onEdit(entry)}><ActionIcon name="delete" /></button>}
         </td>
       </tr>)}</tbody>
     </table></div> : <p className="portal-muted">No {expensesOnly ? 'expenses' : 'collections'} for this period and branch admin.</p>}
@@ -491,15 +491,19 @@ function FinanceAccounts({ request, amountLabel, onChanged, branch, superadmin, 
 function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBranch, isOwner }) {
   const [data, setData] = useState(null);
   const [open, setOpen] = useState(false);
+  const [editingTransfer, setEditingTransfer] = useState(null);
+  const [deletingTransfer, setDeletingTransfer] = useState(null);
   const [fromBranch, setFromBranch] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [branch, setBranch] = useState('');
   const [destinationId, setDestinationId] = useState('');
   const [amount, setAmount] = useState('');
+  const [date, setDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const [message, setMessage] = useState('');
   const dialog = useRef(null);
+  const deleteDialog = useRef(null);
   const pending = useRef(null);
   const endpoint = 'owner/finance/transfers';
 
@@ -517,6 +521,10 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
     if (open && !dialog.current.open) dialog.current.showModal();
   }, [open]);
 
+  useEffect(() => {
+    if (deletingTransfer && deleteDialog.current && !deleteDialog.current.open) deleteDialog.current.showModal();
+  }, [deletingTransfer]);
+
   function openTransfer() {
     const allowedSources = data?.sourceBranches ?? data?.branches ?? [];
     const initialBranch = selectedBranch
@@ -524,11 +532,28 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
       : (!isOwner && allowedSources.length === 1 ? allowedSources[0] : '');
     setFailure('');
     setMessage('');
+    setEditingTransfer(null);
     setFromBranch(initialBranch);
     setSourceId('');
     setBranch('');
     setDestinationId('');
     setAmount('');
+    setDate('');
+    pending.current = null;
+    setOpen(true);
+    request(endpoint).then(setData).catch(() => {});
+  }
+
+  function openEditTransfer(entry) {
+    setFailure('');
+    setMessage('');
+    setEditingTransfer(entry);
+    setFromBranch(entry.sourceBranch || '');
+    setSourceId(entry.sourceId || '');
+    setBranch(entry.branch || '');
+    setDestinationId(entry.destinationId || '');
+    setAmount((entry.amountPaise / 100).toFixed(2));
+    setDate(entry.date || '');
     pending.current = null;
     setOpen(true);
     request(endpoint).then(setData).catch(() => {});
@@ -548,7 +573,12 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
   const effectiveDestinationId = destinations.some((account) => account.id === destinationId) ? destinationId : '';
   const source = sources.find((account) => account.id === effectiveSourceId);
   const destination = destinations.find((account) => account.id === effectiveDestinationId);
-  const overBalance = source && Math.round(Number(amount) * 100) > source.balancePaise;
+  const sourceAvailablePaise = source
+    ? source.balancePaise
+      + (editingTransfer && editingTransfer.sourceId === source.id ? editingTransfer.amountPaise : 0)
+      - (editingTransfer && editingTransfer.destinationId === source.id ? editingTransfer.amountPaise : 0)
+    : 0;
+  const overBalance = source && Math.round(Number(amount) * 100) > sourceAvailablePaise;
   const transfers = data ? data.transfers.filter((entry) =>
     !filterBranch || sameBranch(entry.sourceBranch, filterBranch) || sameBranch(entry.branch, filterBranch)) : [];
 
@@ -558,19 +588,47 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
     setBusy(true);
     setFailure('');
     setMessage('');
-    const previous = pending.current;
-    const retry = previous && previous.sourceId === effectiveSourceId && previous.destinationId === effectiveDestinationId &&
-      sameBranch(previous.sourceBranch, source.branch) && sameBranch(previous.branch, destination.branch) && previous.amount === amount;
-    pending.current = {
-      id: retry ? previous.id : crypto.randomUUID(),
-      sourceId: effectiveSourceId, sourceBranch: source.branch,
-      branch: destination.branch, destinationId: effectiveDestinationId, amount,
-    };
     try {
-      await request(endpoint, pending.current);
-      pending.current = null;
-      dialog.current.close();
-      setMessage('Transfer recorded.');
+      if (editingTransfer) {
+        await request(`${endpoint}/${editingTransfer._id}/edit`, {
+          sourceId: effectiveSourceId, sourceBranch: source.branch,
+          branch: destination.branch, destinationId: effectiveDestinationId,
+          amount, ...(date && { date }),
+        });
+        dialog.current.close();
+        setMessage('Transfer updated.');
+      } else {
+        const previous = pending.current;
+        const retry = previous && previous.sourceId === effectiveSourceId && previous.destinationId === effectiveDestinationId &&
+          sameBranch(previous.sourceBranch, source.branch) && sameBranch(previous.branch, destination.branch) && previous.amount === amount;
+        pending.current = {
+          id: retry ? previous.id : crypto.randomUUID(),
+          sourceId: effectiveSourceId, sourceBranch: source.branch,
+          branch: destination.branch, destinationId: effectiveDestinationId, amount,
+        };
+        await request(endpoint, pending.current);
+        pending.current = null;
+        dialog.current.close();
+        setMessage('Transfer recorded.');
+      }
+      setData(await request(endpoint));
+    } catch (error) {
+      setFailure(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDelete(event) {
+    event.preventDefault();
+    if (busy || !deletingTransfer) return;
+    setBusy(true);
+    setFailure('');
+    setMessage('');
+    try {
+      await request(`${endpoint}/${deletingTransfer._id}/delete`, {});
+      deleteDialog.current.close();
+      setMessage('Transfer deleted.');
       setData(await request(endpoint));
     } catch (error) {
       setFailure(error.message);
@@ -580,7 +638,7 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
   }
 
   return <>
-    {failure && !open && <p className="portal-alert" role="alert">{failure}</p>}
+    {failure && !open && !deletingTransfer && <p className="portal-alert" role="alert">{failure}</p>}
     {message && <p className="portal-message" role="status">{message}</p>}
     {!data && !failure && <p className="portal-muted" role="status">Loading transfers…</p>}
     {data && <>
@@ -597,22 +655,39 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
         </div>
         {transfers.length ? <div className="portal-table-scroll">
           <table className="vs-cards">
-            <thead><tr><th>Date</th><th>From</th><th>To</th><th>Amount</th></tr></thead>
-            <tbody>{transfers.map((entry) => <tr key={entry._id}>
-              <td className="vs-card-head">{formatDate(entry.date)}</td>
-              <td data-label="From">{entry.sourceName}<small>{entry.sourceBranch || 'Superadmin'}</small></td>
-              <td data-label="To">{entry.destinationName}<small>{entry.branch}</small></td>
-              <td data-label="Amount" className="vs-card-full"><strong>{amountLabel(entry.amountPaise)}</strong></td>
-            </tr>)}</tbody>
+            <thead><tr><th>Date</th><th>From</th><th>To</th><th>Amount</th><th className="finance-print-hidden">Actions</th></tr></thead>
+            <tbody>{transfers.map((entry) => {
+              const canModify = isOwner || sourceBranches.some((name) => sameBranch(name, entry.sourceBranch));
+              return <tr key={entry._id}>
+                <td className="vs-card-head">{formatDate(entry.date)}</td>
+                <td data-label="From">{entry.sourceName}<small>{entry.sourceBranch || 'Superadmin'}</small></td>
+                <td data-label="To">{entry.destinationName}<small>{entry.branch}</small></td>
+                <td data-label="Amount"><strong>{amountLabel(entry.amountPaise)}</strong></td>
+                <td data-label="Actions" className="finance-print-hidden">
+                  {canModify ? <div className="finance-row-actions">
+                    <button type="button" className="portal-secondary portal-icon-button" disabled={busy}
+                      aria-label={`Edit transfer ${formatDate(entry.date)}`} title="Edit transfer"
+                      onClick={() => openEditTransfer(entry)}>
+                      <ActionIcon name="edit" />
+                    </button>
+                    <button type="button" className="portal-secondary portal-icon-button ui-danger" disabled={busy}
+                      aria-label={`Delete transfer ${formatDate(entry.date)}`} title="Delete transfer"
+                      onClick={() => { setFailure(''); setMessage(''); setDeletingTransfer(entry); }}>
+                      <ActionIcon name="delete" />
+                    </button>
+                  </div> : '—'}
+                </td>
+              </tr>;
+            })}</tbody>
           </table>
         </div> : <p className="portal-muted">{filterBranch ? 'No transfers for this branch yet.' : 'No transfers yet.'}</p>}
       </section>
       <dialog ref={dialog} className="portal-card student-action-dialog finance-transfer-dialog finance-print-hidden"
-        aria-labelledby="finance-transfer-title" onClose={() => { setOpen(false); setFailure(''); }}
+        aria-labelledby="finance-transfer-title" onClose={() => { setOpen(false); setEditingTransfer(null); setFailure(''); }}
         onCancel={(event) => { if (busy) event.preventDefault(); }}>
         {open && <form className="portal-form finance-transfer-form" onSubmit={submit}>
           <header className="dialog-heading">
-            <h2 id="finance-transfer-title">New transfer</h2>
+            <h2 id="finance-transfer-title">{editingTransfer ? 'Edit transfer' : 'New transfer'}</h2>
             <DialogClose disabled={busy} onClick={closeTransfer} />
           </header>
           {failure && <p className="portal-alert" role="alert">{failure}</p>}
@@ -637,7 +712,7 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
                   {sources.map((account) => <option value={account.id} key={account.id}>{account.name} · {account.method}</option>)}
                 </select>
               </label>
-              {source && <p>Available balance <strong>{amountLabel(source.balancePaise)}</strong></p>}
+              {source && <p>Available balance <strong>{amountLabel(sourceAvailablePaise)}</strong></p>}
               {fromBranch && !sources.length && <p className="portal-muted">No active accounts in this branch.</p>}
             </fieldset>
             <fieldset disabled={busy}>
@@ -659,16 +734,43 @@ function FinanceTransfers({ request, amountLabel, formatDate, branch: selectedBr
               {branch && !destinations.length && <p className="portal-muted">No other active accounts in this branch.</p>}
             </fieldset>
           </div>
+          {editingTransfer && <label>Date
+            <input type="date" required disabled={busy} value={date} onChange={(event) => setDate(event.target.value)} />
+          </label>}
           <label>Amount (INR)
             <input type="number" required min="0.01" step="0.01" max="9999999.99" disabled={busy}
               value={amount} onChange={(event) => setAmount(event.target.value)} />
           </label>
           {overBalance && <p className="portal-alert" role="alert">Amount exceeds the available balance.</p>}
           <div className="finance-actions">
-            <button className="portal-primary" disabled={busy || !source || !destination || !amount || overBalance}>
-              {busy ? 'Recording…' : 'Record transfer'}
-            </button>
             <button type="button" className="portal-secondary" disabled={busy} onClick={closeTransfer}>Cancel</button>
+            <button className="portal-primary" disabled={busy || !source || !destination || !amount || overBalance}>
+              {busy ? (editingTransfer ? 'Saving…' : 'Recording…') : (editingTransfer ? 'Save changes' : 'Record transfer')}
+            </button>
+          </div>
+        </form>}
+      </dialog>
+      <dialog ref={deleteDialog} className="portal-card student-action-dialog finance-print-hidden"
+        aria-labelledby="finance-transfer-delete-title"
+        onClose={() => { setDeletingTransfer(null); setFailure(''); }}
+        onCancel={(event) => { if (busy) event.preventDefault(); }}>
+        {deletingTransfer && <form className="portal-form" onSubmit={confirmDelete}>
+          <header className="dialog-heading">
+            <h2 id="finance-transfer-delete-title">Delete transfer?</h2>
+            <DialogClose disabled={busy} onClick={() => deleteDialog.current.close()} />
+          </header>
+          <p>
+            Remove the <strong>{amountLabel(deletingTransfer.amountPaise)}</strong> transfer from{' '}
+            <strong>{deletingTransfer.sourceName}</strong> ({deletingTransfer.sourceBranch || 'Superadmin'}) to{' '}
+            <strong>{deletingTransfer.destinationName}</strong> ({deletingTransfer.branch}) on{' '}
+            <strong>{formatDate(deletingTransfer.date)}</strong>? Both account balances will update automatically.
+          </p>
+          {failure && <p className="portal-alert" role="alert">{failure}</p>}
+          <div className="finance-actions">
+            <button type="button" className="portal-secondary" disabled={busy} onClick={() => deleteDialog.current.close()}>Cancel</button>
+            <button className="portal-primary ui-danger" disabled={busy}>
+              <ActionIcon name="delete" />{busy ? 'Deleting…' : 'Delete transfer'}
+            </button>
           </div>
         </form>}
       </dialog>
@@ -1005,7 +1107,7 @@ export function FinanceWorkspace({ request, today, amountLabel, formatDate, onPa
       {voidingPayment && <PaymentVoidDialog key={editing._id} dialog={dialog} payment={editing}
         request={request} amountLabel={amountLabel} formatDate={formatDate} onVoided={(result) => {
           onPaymentVoided(result);
-          setMessage('Payment voided.');
+          setMessage('Entry removed from Finance. Student remains Paid.');
           setRevision((value) => value + 1);
         }} />}
       {editing !== undefined && !voidingPayment && data && <ExpenseDialog key={editing?._id ?? 'new'} dialog={dialog} expense={editing}

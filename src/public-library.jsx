@@ -19,12 +19,20 @@ const emptySite = {
   heroTagline: 'Vision Space Reading Hall',
   heroTitle: 'A calm space built for deep focus.',
   heroSubtitle: 'Dedicated reading desks, flexible daily shifts, and a clean digital portal for your assigned seat, membership, and payment receipts.',
+  heroLogoCaption: '',
+  memberCardEyebrow: 'For members',
+  memberCardTitle: 'Student portal',
+  memberCardDescription: 'Check your assigned seat, membership dates, and download fee receipts anytime.',
+  memberCardCta: 'Open student login',
   aboutHeading: 'Designed for consistent daily study.',
   about: 'Vision Space is a reading hall for independent study, exam preparation and building a consistent study routine. Enquire about seating, shifts and membership at your preferred branch admin.',
+  enquiryHeading: 'Reserve or ask about a seat.',
+  enquirySubtitle: 'Share your preferred shift or write your own timing. Our library team will reach out with availability.',
   footerTagline: 'Self-study reading hall with assigned seating and flexible daily shifts.',
   facilityItems: defaultFacilities,
   steps: defaultJoinSteps,
   branches: [],
+  branchDetails: [],
   rates: [],
   shifts: [],
   publicShifts: [],
@@ -180,10 +188,12 @@ function Rates({ site, selectedBranch, onSelectBranch, onEnquire }) {
   </section>;
 }
 
-function Enquiry({ site, preference, setPreference }) {
+function Enquiry({ site, preference, setPreference, onSelectBranch }) {
   const [state, setState] = useState({ status: '', message: '' });
   const lastSubmission = useRef(null);
   const branch = site.branches.includes(preference.branch) ? preference.branch : '';
+  const branchInfo = (site.branchDetails ?? []).find((item) => item.name === branch);
+  const branchMapUrl = branchInfo?.mapsUrl || (branchInfo?.address ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(branchInfo.address) : '');
   const configured = site.publishFees ? configuredShifts(site, branch) : [];
   const customLabels = (site.publicShifts ?? []).map((item) => item.hours ? `${item.name} (${item.hours})` : item.name).filter(Boolean);
   const shiftOptions = customLabels.length ? [...new Set(customLabels)] : [...new Set(configured)];
@@ -217,12 +227,14 @@ function Enquiry({ site, preference, setPreference }) {
   return <section id="enquiry" className="library-enquiry" aria-labelledby="library-enquiry-title">
     <div className="library-enquiry-intro">
       <span className="library-eyebrow">Seat enquiry</span>
-      <h2 id="library-enquiry-title">Reserve or ask about <em>a seat.</em></h2>
-      <p>Share your preferred shift or write your own timing. Our library team will reach out with availability.</p>
+      <h2 id="library-enquiry-title">{site.enquiryHeading || 'Reserve or ask about a seat.'}</h2>
+      <p>{site.enquirySubtitle || 'Share your preferred shift or write your own timing. Our library team will reach out with availability.'}</p>
     </div>
     {(branch || shift) && <div className="library-selected-pill" role="status">
-      <span>Selected: <strong>{[branch, shift].filter(Boolean).join(' · ')}</strong></span>
-      <button type="button" onClick={() => setPreference({ branch: '', shift: '', customMode: false })} aria-label="Clear selection">Clear</button>
+      <span>Selected: <strong>{[branch, shift].filter(Boolean).join(' · ')}</strong>
+        {branchMapUrl && <> · <a className="library-inline-link" href={branchMapUrl} target="_blank" rel="noopener noreferrer">Google Maps ↗</a></>}
+      </span>
+      <button type="button" onClick={() => { setPreference({ branch: '', shift: '', customMode: false }); onSelectBranch?.(''); }} aria-label="Clear selection">Clear</button>
     </div>}
     <form className="library-enquiry-form" onSubmit={submit}>
       <div className="library-form-grid">
@@ -232,6 +244,7 @@ function Enquiry({ site, preference, setPreference }) {
           onChange={(event) => {
             const next = event.target.value;
             setPreference({ branch: next, shift, customMode: isCustomMode });
+            onSelectBranch?.(next);
           }}>
           <option value="">Any branch admin</option>{site.branches.map((option) => <option key={option}>{option}</option>)}
         </select></label>}
@@ -286,7 +299,6 @@ export function PublicLibrary() {
       .then((data) => { if (data) setSite(data); }).catch(() => {});
     return () => controller.abort();
   }, []);
-  const hero = site.photos.find(({ slot }) => slot === 'hero') ?? site.photos[0];
   const facilityDetails = site.facilityItems !== undefined
     ? site.facilityItems
     : (site.facilities?.length ? site.facilities.map((title) => ({ title, description: '' })) : []);
@@ -297,14 +309,31 @@ export function PublicLibrary() {
     : (site.publishFees && site.configuredShifts?.length
       ? [...new Set(site.configuredShifts.map(({ shift }) => shift))]
       : []);
+  const heroCardPhoto = site.photos.find(({ slot }) => slot === 'hero-card');
   const heroTagline = site.heroTagline ?? '';
   const heroTitle = site.heroTitle ?? '';
   const heroSubtitle = site.heroSubtitle ?? '';
+  const heroLogoCaption = site.heroLogoCaption === 'Vision Space Reading Hall' && heroCardPhoto
+    ? '' : (site.heroLogoCaption ?? '');
+  const memberCardEyebrow = site.memberCardEyebrow ?? 'For members';
+  const memberCardTitle = site.memberCardTitle ?? 'Student portal';
+  const memberCardDescription = site.memberCardDescription ?? 'Check your assigned seat, membership dates, and download fee receipts anytime.';
+  const memberCardCta = site.memberCardCta ?? 'Open student login';
   const aboutHeading = site.aboutHeading ?? '';
   const aboutCopy = site.about ?? '';
   const footerTagline = site.footerTagline ?? '';
   const showAbout = !!(aboutHeading || aboutCopy || facilityDetails.length || site.branches.length);
-  const map = site.address && 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(site.address);
+  const activeBranchName = site.branches.includes(selectedBranch)
+    ? selectedBranch
+    : (site.branches.length === 1 ? site.branches[0] : '');
+  const activeBranchDetail = (site.branchDetails ?? []).find((item) => item.name === activeBranchName);
+  const visitAddress = activeBranchDetail?.address || site.address || '';
+  const visitPhone = activeBranchDetail?.phone || site.callPhone || '';
+  const map = activeBranchDetail?.mapsUrl
+    || (activeBranchDetail?.address && 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(activeBranchDetail.address))
+    || (site.address && 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(site.address))
+    || '';
+  const galleryPhotos = site.photos.filter(({ slot }) => slot !== 'hero' && slot !== 'hero-card');
   const whatsapp = site.whatsappPhone && 'https://wa.me/91' + site.whatsappPhone +
     '?text=' + encodeURIComponent('Hello Vision Space, I would like to enquire about a study seat.');
 
@@ -316,7 +345,7 @@ export function PublicLibrary() {
         <nav aria-label="Library website">
           {showAbout && <a href="#about">About</a>}
           <a href="#shifts">Shifts</a>
-          {site.photos.length > 0 && <a href="#photos">Photos</a>}
+          {galleryPhotos.length > 0 && <a href="#photos">Photos</a>}
           <a href="#visit">Visit</a>
         </nav>
         <div className="library-header-actions">
@@ -339,12 +368,20 @@ export function PublicLibrary() {
             </div>
           </div>}
 
-          <div className="library-hero-bento">
-            <figure className="library-bento-photo">
-              <img src={hero?.src ?? illustration}
-                alt={hero?.alt ?? 'Illustrative reading room with individual wooden study desks'} fetchPriority="high" />
-              <figcaption>{hero ? (hero.alt || 'Vision Space Reading Hall') : (site.address || 'Quiet study hall · Illustrative image')}</figcaption>
-            </figure>
+          <div className={heroCardPhoto ? 'library-hero-bento library-hero-bento--square' : 'library-hero-bento'}>
+            {heroCardPhoto ? (
+              <figure className="library-bento-photo library-bento-photo--square">
+                <img src={heroCardPhoto.src} alt={heroCardPhoto.alt || 'Vision Space'} fetchPriority="high" />
+                {heroLogoCaption && <figcaption>{heroLogoCaption}</figcaption>}
+              </figure>
+            ) : (
+              <figure className="library-bento-photo library-bento-photo--logo">
+                <div className="library-bento-logo-inner">
+                  <img src={logo} alt="Vision Space Reading Hall logo" fetchPriority="high" />
+                </div>
+                {heroLogoCaption && <figcaption>{heroLogoCaption}</figcaption>}
+              </figure>
+            )}
 
             <div className="library-bento-stack">
               <article className="library-bento-card library-bento-card--warm">
@@ -366,15 +403,15 @@ export function PublicLibrary() {
                 <a className="library-inline-link" href="#shifts">View shifts &amp; timings →</a>
               </article>
 
-              <article className="library-bento-card">
+              {(memberCardTitle || memberCardDescription) && <article className="library-bento-card">
                 <div className="library-bento-head">
-                  <span className="library-eyebrow">For members</span>
+                  {memberCardEyebrow && <span className="library-eyebrow">{memberCardEyebrow}</span>}
                   <LineIcon path={facilityIconPaths[3]} size={18} />
                 </div>
-                <strong>Student portal</strong>
-                <p>Check your assigned seat, membership dates, and download fee receipts anytime.</p>
-                <a className="library-inline-link" href="/student/login">Open student login ↗</a>
-              </article>
+                {memberCardTitle && <strong>{memberCardTitle}</strong>}
+                {memberCardDescription && <p>{memberCardDescription}</p>}
+                <a className="library-inline-link" href="/student/login">{memberCardCta || 'Open student login'} ↗</a>
+              </article>}
             </div>
           </div>
         </div>
@@ -435,31 +472,56 @@ export function PublicLibrary() {
         </ol>
       </section>}
 
-      {site.photos.length > 0 && <section id="photos" className="library-section library-wrap" aria-labelledby="library-photos-title">
+      {galleryPhotos.length > 0 && <section id="photos" className="library-section library-wrap" aria-labelledby="library-photos-title">
         <div className="library-section-head">
           <span className="library-eyebrow">Inside the hall</span>
           <h2 id="library-photos-title">Reading hall <em>photos.</em></h2>
         </div>
-        <div className="library-gallery">{site.photos.map(({ slot, src, alt }) =>
-          <figure key={slot}><img src={src} alt={alt} loading="lazy" />{alt && <figcaption>{alt}</figcaption>}</figure>)}</div>
+        <div className="library-gallery">{galleryPhotos.map(({ slot, src, alt }) => (
+          <figure key={slot}><img src={src} alt={alt} loading="lazy" />{alt && <figcaption>{alt}</figcaption>}</figure>
+        ))}</div>
       </section>}
 
       <section className="library-section library-wrap" aria-label="Contact and location">
         <div className="library-concierge">
-          <Enquiry site={site} preference={preference} setPreference={setPreference} />
+          <Enquiry site={site} preference={preference} setPreference={setPreference} onSelectBranch={setSelectedBranch} />
           <section id="visit" className="library-visit" aria-labelledby="library-visit-title">
             <div className="library-visit-copy">
               <span className="library-eyebrow">Location &amp; contact</span>
               <h2 id="library-visit-title">Visit the <em>reading hall.</em></h2>
+              {site.branches.length > 1 && (site.branches.length <= 5 ? (
+                <div className="library-branch-tabs" role="group" aria-label="Select branch">
+                  {site.branches.map((option) => (
+                    <button key={option} type="button" aria-pressed={activeBranchName === option}
+                      onClick={() => {
+                        setSelectedBranch(option);
+                        setPreference((prev) => ({ ...prev, branch: option }));
+                      }}>
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <label className="library-field">Branch
+                  <select value={activeBranchName} onChange={(event) => {
+                    const next = event.target.value;
+                    setSelectedBranch(next);
+                    setPreference((prev) => ({ ...prev, branch: next }));
+                  }}>
+                    <option value="">All branches</option>
+                    {site.branches.map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                </label>
+              ))}
               <div className="library-visit-address">
-                <strong>Address</strong>
-                {site.address ? <address>{site.address}</address> : <p>Contact the library for directions and visiting hours.</p>}
+                <strong>{activeBranchDetail ? `${activeBranchDetail.name} address` : 'Address'}</strong>
+                {visitAddress ? <address>{visitAddress}</address> : <p>Contact the library for directions and visiting hours.</p>}
               </div>
               <div className="library-actions">
                 {map && <a className="library-button library-button--primary" target="_blank" rel="noopener noreferrer" href={map}>Open in Google Maps ↗</a>}
-                {site.callPhone && <a className="library-button library-button--outline" href={'tel:+91' + site.callPhone}>Call</a>}
+                {visitPhone && <a className="library-button library-button--outline" href={'tel:+91' + visitPhone}>Call</a>}
                 {whatsapp && <a className="library-button library-button--outline" target="_blank" rel="noopener noreferrer" href={whatsapp}>WhatsApp</a>}
-                {!map && !whatsapp && !site.callPhone && <a className="library-button library-button--outline" href="#enquiry">Ask for directions</a>}
+                {!map && !whatsapp && !visitPhone && <a className="library-button library-button--outline" href="#enquiry">Ask for directions</a>}
               </div>
             </div>
             {site.mapEmbed && <iframe src={site.mapEmbed} title="Vision Space on Google Maps" loading="lazy"
