@@ -188,7 +188,7 @@ export function BranchDirectory({ names, details, seats, request, onChange, bran
             </>}
         </fieldset>
         </>}
-        {error && <p className="portal-alert" role="alert">{error}{canForceDelete && ' Deleting anyway will remove this branch admin, its seats and shift defaults, and unlink assigned management and students (payment history stays safe).'}</p>}
+        {error && <p className="portal-alert" role="alert">{error}{canForceDelete && ' Deleting anyway will remove this branch admin, its seats and shift defaults, archive its active payment accounts, and unlink assigned management and students (payment history stays safe).'}</p>}
         <footer>
           <button type="button" className="portal-secondary" disabled={saving} onClick={() => dialog.current.close()}>Cancel</button>
           {deleting && canForceDelete ? (
